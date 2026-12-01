@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  build-and-test:
+    name: Build, Format Check & xUnit Suite (.NET 8)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore dependencies
+        run: dotnet restore GuidewireSalesforceEtl.sln
+
+      - name: Verify code formatting
+        run: dotnet format GuidewireSalesforceEtl.sln --verify-no-changes --no-restore
+
+      - name: Build solution (Release)
+        run: dotnet build GuidewireSalesforceEtl.sln --configuration Release --no-restore
+
+      - name: Run xUnit tests (Mock Mode - Zero External Secrets)
+        run: dotnet test GuidewireSalesforceEtl.sln --configuration Release --no-build --verbosity normal

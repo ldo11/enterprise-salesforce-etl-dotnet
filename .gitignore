@@ -1,0 +1,52 @@
+## .NET Build Outputs & IDE Artifacts
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+[Tt]est[Rr]esults/
+out/
+publish/
+artifacts/
+
+.vs/
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+
+## NuGet & Coverage
+*.nupkg
+*.snupkg
+project.lock.json
+project.fragment.lock.json
+coverage*.json
+coverage*.xml
+coverage*.info
+lcov.info
+
+## Secrets, Credentials & Local Overrides (STRICT ZERO-SECRET POLICY)
+.env
+.env.*
+!.env.example
+appsettings.Development.json
+appsettings.Local.json
+appsettings.*.local.json
+secrets.json
+*credentials*.json
+*secret*.json
+*.pfx
+*.pem
+*.key
+*.crt
+*.p12
+
+## OS & Temporary Files
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
+*.swp
