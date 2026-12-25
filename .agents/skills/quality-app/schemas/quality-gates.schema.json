@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ldo11/Quality-app-skill/schemas/quality-gates.schema.json",
+  "title": "Quality Gates Configuration",
+  "description": "Threshold policy enforced by tools/quality.py gates.",
+  "type": "object",
+  "required": ["schema_version"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "enum": ["1.0"]
+    },
+    "min_requirement_coverage_pct": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "min_must_coverage_pct": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "min_pass_rate_pct": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "max_failed_tests": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_blocked_tests": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_orphan_requirements": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_orphan_tests": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_quarantined_tests": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "fail_on_stale_tests": {
+      "type": "boolean"
+    },
+    "require_all_must_verified": {
+      "type": "boolean"
+    }
+  }
+}

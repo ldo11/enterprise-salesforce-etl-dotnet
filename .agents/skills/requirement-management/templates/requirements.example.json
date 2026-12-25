@@ -1,0 +1,59 @@
+{
+  "schema_version": "1.0",
+  "project": "Example Task API",
+  "requirements": [
+    {
+      "id": "REQ-001",
+      "title": "Create a task with valid title and optional due date",
+      "type": "functional",
+      "description": "Authenticated users can create a task with a non-empty title between 1 and 120 characters and an optional ISO-8601 due date.",
+      "status": "approved",
+      "priority": "Must",
+      "acceptance_criteria": [
+        {
+          "given": "An authenticated user sends POST /api/tasks",
+          "when": "The payload contains a 1-120 character title",
+          "then": "The API returns HTTP 201 with an immutable task id and status 'todo'"
+        },
+        {
+          "given": "An authenticated user sends POST /api/tasks",
+          "when": "The title is empty, whitespace-only, or exceeds 120 characters",
+          "then": "The API returns HTTP 400 with a validation error for 'title' and persists no record"
+        }
+      ],
+      "owner": "product-owner",
+      "source": "docs/prd.md#task-creation",
+      "version": 1,
+      "change_log": [
+        { "version": 1, "date": "2026-12-01", "summary": "Initial approved requirement" }
+      ],
+      "tags": ["tasks", "api"]
+    },
+    {
+      "id": "REQ-002",
+      "title": "Reject unauthorized access to private task endpoints",
+      "type": "nfr",
+      "nfr_category": "security",
+      "description": "All task endpoints require a valid bearer token and prevent users from reading or modifying tasks owned by another account.",
+      "status": "approved",
+      "priority": "Must",
+      "acceptance_criteria": [
+        {
+          "given": "A client sends GET /api/tasks without a valid bearer token",
+          "when": "The request reaches the API gateway",
+          "then": "The API returns HTTP 401 without disclosing task identifiers"
+        },
+        {
+          "given": "User A is authenticated",
+          "when": "User A requests GET /api/tasks/{task_id} owned by User B",
+          "then": "The API returns HTTP 403 or 404 without exposing User B's task fields"
+        }
+      ],
+      "owner": "security-lead",
+      "source": "docs/security-baseline.md#authorization",
+      "version": 1,
+      "depends_on": ["REQ-001"],
+      "tags": ["security", "authz"]
+    }
+  ]
+}

@@ -16,7 +16,7 @@ env:
 
 jobs:
   build-and-test:
-    name: Build, Format Check & xUnit Suite (.NET 8)
+    name: Build, Format Check, xUnit & Quality Gates (.NET 8)
     runs-on: ubuntu-latest
 
     steps:
@@ -28,6 +28,11 @@ jobs:
         with:
           dotnet-version: 8.0.x
 
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
       - name: Restore dependencies
         run: dotnet restore GuidewireSalesforceEtl.sln
 
@@ -38,4 +43,28 @@ jobs:
         run: dotnet build GuidewireSalesforceEtl.sln --configuration Release --no-restore
 
       - name: Run xUnit tests (Mock Mode - Zero External Secrets)
-        run: dotnet test GuidewireSalesforceEtl.sln --configuration Release --no-build --verbosity normal
+        run: |
+          mkdir -p quality/results
+          dotnet test GuidewireSalesforceEtl.sln --configuration Release --no-build --verbosity normal \
+            --logger "trx;LogFileName=results.trx" --results-directory quality/results
+
+      - name: Convert TRX results to tagged JUnit XML
+        if: always()
+        run: python3 quality/trx_to_junit.py quality/results/results.trx quality/results/xunit-junit.xml
+
+      - name: Validate traceability, generate HTML matrix, and check quality gates
+        if: always()
+        run: |
+          python3 .agents/skills/quality-app/scripts/quality.py validate quality
+          python3 .agents/skills/quality-app/scripts/quality.py matrix quality --out quality/traceability-matrix.html
+
+      - name: Upload traceability matrix artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: traceability-matrix
+          path: quality/traceability-matrix.html
+          retention-days: 30
+
+      - name: Enforce quality gates
+        run: python3 .agents/skills/quality-app/scripts/quality.py gates quality

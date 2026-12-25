@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ldo11/Quality-app-skill/schemas/test-cases.schema.json",
+  "title": "Test Cases Specification",
+  "description": "Canonical machine-readable test case catalog mapped to requirements.",
+  "type": "object",
+  "required": ["schema_version", "test_cases"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "enum": ["1.0"]
+    },
+    "test_cases": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/test_case" }
+    }
+  },
+  "$defs": {
+    "req_id": {
+      "type": "string",
+      "pattern": "^REQ-[0-9]{3,}$"
+    },
+    "tc_id": {
+      "type": "string",
+      "pattern": "^TC-[0-9]{3,}$"
+    },
+    "test_case": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "req_ids",
+        "level",
+        "test_type",
+        "technique",
+        "risk_priority",
+        "automation_status",
+        "steps",
+        "expected_result"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/tc_id" },
+        "title": { "type": "string", "minLength": 3 },
+        "req_ids": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/req_id" }
+        },
+        "req_versions": {
+          "type": "object",
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        },
+        "level": {
+          "type": "string",
+          "enum": ["unit", "integration", "system", "acceptance"]
+        },
+        "test_type": {
+          "type": "string",
+          "enum": [
+            "functional",
+            "security",
+            "performance",
+            "accessibility",
+            "visual",
+            "contract",
+            "usability",
+            "exploratory"
+          ]
+        },
+        "technique": {
+          "type": "string",
+          "enum": [
+            "equivalence-partitioning",
+            "boundary-value-analysis",
+            "decision-table",
+            "state-transition",
+            "use-case",
+            "pairwise",
+            "error-guessing",
+            "exploratory-charter"
+          ]
+        },
+        "risk_priority": {
+          "type": "string",
+          "enum": ["P0", "P1", "P2", "P3"]
+        },
+        "automation_status": {
+          "type": "string",
+          "enum": ["automated", "manual", "planned", "quarantined", "deprecated"]
+        },
+        "preconditions": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "steps": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 3 }
+        },
+        "expected_result": { "type": "string", "minLength": 3 },
+        "quarantine_reason": { "type": "string", "minLength": 5 },
+        "automation_ref": { "type": "string", "minLength": 1 },
+        "tags": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}
