@@ -235,15 +235,15 @@ def _parse_junit_file(fpath: Path, rel: str) -> tuple[list[dict[str, Any]], list
                 if pname in {"req_id", "req", "requirement"} and re.fullmatch(r"REQ-\d{3,}", pval.strip()):
                     reqs.add(pval.strip())
                 if pname in {"req_ids", "requirements"}:
-                    for token in re.split(r"[\s,;]+", pval.strip()):
-                        if re.fullmatch(r"REQ-\d{3,}", token):
-                            reqs.add(token)
+                    for item_tag in re.split(r"[\s,;]+", pval.strip()):
+                        if re.fullmatch(r"REQ-\d{3,}", item_tag):
+                            reqs.add(item_tag)
                 if pname in {"tc_id", "tc", "test_case"} and re.fullmatch(r"TC-\d{3,}", pval.strip()):
                     tcs.add(pval.strip())
                 if pname in {"tc_ids", "test_cases"}:
-                    for token in re.split(r"[\s,;]+", pval.strip()):
-                        if re.fullmatch(r"TC-\d{3,}", token):
-                            tcs.add(token)
+                    for item_tag in re.split(r"[\s,;]+", pval.strip()):
+                        if re.fullmatch(r"TC-\d{3,}", item_tag):
+                            tcs.add(item_tag)
         status, message = _status_from_testcase(tc_elem)
         duration_ms = 0
         raw_time = tc_elem.attrib.get("time")
@@ -396,7 +396,7 @@ def _parse_sarif_file(fpath: Path, rel: str) -> tuple[list[dict[str, Any]], list
             if candidate in tool_name:
                 mapped_tool = candidate
                 break
-        is_secret_tool = mapped_tool in SECRET_TOOLS or any(k in tool_name for k in SECRET_TOOLS)
+        is_redacted_scanner = mapped_tool in SECRET_TOOLS or any(k in tool_name for k in SECRET_TOOLS)
         rule_meta: dict[str, dict[str, Any]] = {}
         for r in driver.get("rules", []) or []:
             if isinstance(r, dict) and isinstance(r.get("id"), str):
@@ -446,15 +446,15 @@ def _parse_sarif_file(fpath: Path, rel: str) -> tuple[list[dict[str, Any]], list
                     line_no = ln
                 snippet_text = str((region.get("snippet") or {}).get("text", ""))
             msg = str((item.get("message") or {}).get("text", "SARIF finding"))
-            redact_secret = (
-                is_secret_tool
+            needs_redaction = (
+                is_redacted_scanner
                 or "secret" in rule_id.lower()
                 or bool(SECRET_GUARD_RE.search(msg))
                 or bool(SECRET_GUARD_RE.search(snippet_text))
                 or bool(SECRET_GUARD_RE.search(rule_id))
             )
-            safe_rule_id = "redacted-secret-rule" if SECRET_GUARD_RE.search(rule_id) else rule_id
-            if redact_secret:
+            safe_rule_id = "redacted-scanner-rule" if SECRET_GUARD_RE.search(rule_id) else rule_id
+            if needs_redaction:
                 evidence = "[REDACTED secret-scanner finding — see rule_id and file:line]"
                 title = f"Secret detected ({safe_rule_id})"
             else:
@@ -1005,11 +1005,11 @@ def _load_and_analyze(
                 sec_ids.add(fid)
                 if f.get("status") in TRIAGE_REQUIRED_STATUSES and not f.get("triage_reason"):
                     errors.append(f"security-findings.json: {fid} has status '{f.get('status')}' but missing 'triage_reason'")
-                for secret_field in ("title", "evidence", "remediation", "triage_reason", "rule_id"):
-                    fval = str(f.get(secret_field, ""))
+                for checked_col in ("title", "evidence", "remediation", "triage_reason", "rule_id"):
+                    fval = str(f.get(checked_col, ""))
                     if fval and SECRET_GUARD_RE.search(fval):
                         errors.append(
-                            f"security-findings.json: {fid} appears to contain an unredacted secret pattern in '{secret_field}'"
+                            f"security-findings.json: {fid} appears to contain an unredacted secret pattern in '{checked_col}'"
                         )
                 for rid in f.get("req_ids", []) or []:
                     if rid not in req_by_id:
@@ -1215,7 +1215,7 @@ def render_matrix_html(analysis: dict[str, Any], generated_at: str | None = None
         stale_flag = "stale" if item["has_stale_tc"] else "fresh"
 
         tc_chips: list[str] = []
-        search_tokens = [rid, req.get("title", ""), req.get("description", ""), rtype, ncat, priority, lifecycle, rollup]
+        search_terms = [rid, req.get("title", ""), req.get("description", ""), rtype, ncat, priority, lifecycle, rollup]
         for tid in item["mapped_tcs"]:
             tc = analysis["tc_by_id"][tid]
             res = analysis["tc_results"][tid]
@@ -1235,10 +1235,10 @@ def render_matrix_html(analysis: dict[str, Any], generated_at: str | None = None
                 f'<em>({_esc(tc.get("level", ""))} · {_esc(tc.get("technique", ""))} · {_esc(tc.get("risk_priority", ""))})</em></span>'
                 f"{msg_html}</div>"
             )
-            search_tokens.extend([tid, tc.get("title", ""), tc.get("technique", ""), tc.get("level", ""), t_status, auto_st])
+            search_terms.extend([tid, tc.get("title", ""), tc.get("technique", ""), tc.get("level", ""), t_status, auto_st])
 
         tcs_cell = "".join(tc_chips) if tc_chips else '<span class="muted">No mapped test cases</span>'
-        search_blob = " ".join(search_tokens).lower()
+        search_blob = " ".join(search_terms).lower()
         inferred_html = '<div class="mini-tag tag-inferred">inferred</div>' if req.get("inferred") else ""
         stale_badge = ' <span class="mini-tag tag-stale">STALE</span>' if item["has_stale_tc"] else ""
         row_html_parts.append(
