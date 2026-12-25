@@ -60,7 +60,7 @@
           ]
         },
         "rule_id": { "type": "string", "minLength": 1 },
-        "cwe": { "type": "string", "pattern": "^CWE-[0-9]+$" },
+        "cwe": { "type": "string", "pattern": "^(CWE-[1-9][0-9]*|CWE-UNMAPPED)$" },
         "owasp": { "type": "string", "minLength": 3 },
         "file": { "type": "string", "minLength": 1 },
         "line": { "type": "integer", "minimum": 1 },

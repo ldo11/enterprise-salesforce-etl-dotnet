@@ -15,6 +15,12 @@ on:
 permissions:
   contents: read
 
+env:
+  PYTHON_VERSION: "3.12"
+  QUALITY_SCRIPT: ".agents/skills/quality-app/scripts/quality.py"
+  QUALITY_DIR: "quality"
+  MATRIX_PATH: "quality/traceability-matrix.html"
+
 jobs:
   detect-flaky:
     name: Repeat Runs & Rank Flaky Tests
@@ -25,38 +31,53 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Resolve quality.py path
+        id: cli
+        run: |
+          if [ -f "$QUALITY_SCRIPT" ]; then
+            echo "script=$QUALITY_SCRIPT" >> "$GITHUB_OUTPUT"
+          else
+            echo "script=tools/quality.py" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Execute repeated test runs into quality/flaky-history/
         env:
           REPEATS: ${{ inputs.repeat_count || '3' }}
         run: |
-          mkdir -p quality/flaky-history
+          mkdir -p "$QUALITY_DIR/flaky-history"
           for i in $(seq 1 "$REPEATS"); do
-            echo "=== Repeat run $i/$REPEATS ==="
+            OUT_XML=$(printf "%s/flaky-history/run-%02d.xml" "$QUALITY_DIR" "$i")
+            echo "=== Repeat run $i/$REPEATS -> $OUT_XML ==="
             # Replace with your repo's real command emitting JUnit XML:
-            #   pytest --junitxml="quality/flaky-history/run-0$i.xml" || true
-            #   npx playwright test --reporter=junit --output="quality/flaky-history/run-0$i.xml" || true
-            echo "Placeholder: emit run-0$i.xml into quality/flaky-history/"
+            #   pytest --junitxml="$OUT_XML" || true
+            #   PLAYWRIGHT_JUNIT_OUTPUT_NAME="$OUT_XML" npx playwright test --reporter=junit || true
+            echo "Configure runner command above to emit $OUT_XML"
           done
 
-      - name: Analyze flaky history and rank flip rates
+      - name: Analyze flaky history, update matrix, and enforce flaky gates
         if: always()
         run: |
-          if ls quality/flaky-history/*.xml >/dev/null 2>&1; then
-            python3 .agents/skills/quality-app/scripts/quality.py flaky quality/flaky-history \
-              --quality-dir quality --out quality/flaky-report.json
+          if ls "$QUALITY_DIR"/flaky-history/*.xml >/dev/null 2>&1; then
+            python3 "${{ steps.cli.outputs.script }}" flaky "$QUALITY_DIR/flaky-history" \
+              --quality-dir "$QUALITY_DIR" --out "$QUALITY_DIR/flaky-report.json"
+            if [ -f "$QUALITY_DIR/requirements.json" ]; then
+              python3 "${{ steps.cli.outputs.script }}" matrix "$QUALITY_DIR" --out "$MATRIX_PATH"
+              python3 "${{ steps.cli.outputs.script }}" gates "$QUALITY_DIR"
+            fi
           else
             echo "No JUnit XML run files produced; configure test runner step above."
           fi
 
-      - name: Upload flaky report and history artifacts
+      - name: Upload flaky report, matrix, and history artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: flaky-detection-report
           path: |
             quality/flaky-report.json
+            quality/traceability-matrix.html
             quality/flaky-history/*.xml
           if-no-files-found: warn
           retention-days: 30

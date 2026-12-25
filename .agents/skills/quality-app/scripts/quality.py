@@ -40,6 +40,7 @@ REQ_TAG_RE = re.compile(r"\[(REQ-\d{3,})\]")
 TC_TAG_RE = re.compile(r"\[(TC-\d{3,})\]")
 VALID_RESULT_STATUSES = {"pass", "fail", "blocked", "not-run"}
 STATUS_PRECEDENCE = {"fail": 4, "blocked": 3, "not-run": 2, "pass": 1}
+SEVERITY_RANK = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 
 SECRET_GUARD_RE = re.compile(
     r"(ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|"
@@ -410,10 +411,10 @@ def _parse_sarif_file(fpath: Path, rel: str) -> tuple[list[dict[str, Any]], list
             severity = severity_map.get(level, "medium")
             meta = rule_meta.get(rule_id, {})
             tags = ((meta.get("properties") or {}).get("tags") or [])
-            cwe = "CWE-000"
-            owasp = "A00:2021"
+            cwe = "CWE-UNMAPPED"
+            owasp = "OWASP-UNMAPPED"
             for t in tags:
-                m_cwe = re.search(r"CWE-\d+", str(t), flags=re.IGNORECASE)
+                m_cwe = re.search(r"CWE-[1-9]\d*", str(t), flags=re.IGNORECASE)
                 if m_cwe:
                     cwe = m_cwe.group(0).upper()
                 if "owasp" in str(t).lower():
@@ -435,31 +436,44 @@ def _parse_sarif_file(fpath: Path, rel: str) -> tuple[list[dict[str, Any]], list
             locs = item.get("locations") or []
             file_uri = "N/A (runtime)"
             line_no: int | None = None
+            snippet_text = ""
             if locs and isinstance(locs[0], dict):
                 phys = locs[0].get("physicalLocation") or {}
                 file_uri = str((phys.get("artifactLocation") or {}).get("uri", file_uri))
-                ln = (phys.get("region") or {}).get("startLine")
+                region = phys.get("region") or {}
+                ln = region.get("startLine")
                 if isinstance(ln, int) and ln >= 1:
                     line_no = ln
+                snippet_text = str((region.get("snippet") or {}).get("text", ""))
             msg = str((item.get("message") or {}).get("text", "SARIF finding"))
-            if is_secret_tool or SECRET_GUARD_RE.search(msg):
+            redact_secret = (
+                is_secret_tool
+                or "secret" in rule_id.lower()
+                or bool(SECRET_GUARD_RE.search(msg))
+                or bool(SECRET_GUARD_RE.search(snippet_text))
+                or bool(SECRET_GUARD_RE.search(rule_id))
+            )
+            safe_rule_id = "redacted-secret-rule" if SECRET_GUARD_RE.search(rule_id) else rule_id
+            if redact_secret:
                 evidence = "[REDACTED secret-scanner finding — see rule_id and file:line]"
+                title = f"Secret detected ({safe_rule_id})"
             else:
                 evidence = msg
+                title = f"{safe_rule_id}: {msg[:80]}"
             out.append(
                 {
                     "id": f"SEC-SARIF-{idx:03d}",
-                    "title": f"{rule_id}: {msg[:80]}" if not is_secret_tool else f"Secret detected ({rule_id})",
+                    "title": title,
                     "severity": severity,
                     "source_tool": mapped_tool,
-                    "rule_id": rule_id,
+                    "rule_id": safe_rule_id,
                     "cwe": cwe,
                     "owasp": owasp,
                     "file": file_uri,
                     "line": line_no,
                     "evidence": evidence,
                     "exploitability": "high" if severity in {"critical", "high"} else "medium",
-                    "remediation": f"Review and remediate rule {rule_id}; verify fix with a [REQ-###][TC-###] regression test.",
+                    "remediation": f"Review and remediate rule {safe_rule_id}; verify fix with a [REQ-###][TC-###] regression test.",
                     "status": "open",
                     "_source": rel,
                 }
@@ -612,8 +626,26 @@ def analyze_flaky_history(history_dir: Path, quality_dir: Path | None = None) ->
         rel = fpath.relative_to(history_dir).as_posix()
         recs, errs = _parse_junit_file(fpath, rel)
         errors.extend(errs)
+        per_run: dict[str, dict[str, Any]] = {}
         for rec in recs:
             key = f"{rec['classname']}::{rec['raw_name']}" if rec["classname"] else rec["raw_name"]
+            cur = per_run.get(key)
+            if cur is None:
+                per_run[key] = {
+                    "req_ids": set(rec["req_ids"]),
+                    "tc_ids": set(rec["tc_ids"]),
+                    "status": rec["status"],
+                    "fail_messages": [rec["message"]] if rec["status"] == "fail" else [],
+                }
+            else:
+                cur["req_ids"].update(rec["req_ids"])
+                cur["tc_ids"].update(rec["tc_ids"])
+                if STATUS_PRECEDENCE[rec["status"]] > STATUS_PRECEDENCE[cur["status"]]:
+                    cur["status"] = rec["status"]
+                if rec["status"] == "fail":
+                    cur["fail_messages"].append(rec["message"])
+
+        for key, run_item in per_run.items():
             entry = per_test.setdefault(
                 key,
                 {
@@ -624,13 +656,13 @@ def analyze_flaky_history(history_dir: Path, quality_dir: Path | None = None) ->
                     "fail_sigs": Counter(),
                 },
             )
-            entry["req_ids"].update(rec["req_ids"])
-            entry["tc_ids"].update(rec["tc_ids"])
-            for tid in rec["tc_ids"]:
+            entry["req_ids"].update(run_item["req_ids"])
+            entry["tc_ids"].update(run_item["tc_ids"])
+            for tid in run_item["tc_ids"]:
                 entry["req_ids"].update(tc_req_lookup.get(tid, []))
-            entry["outcomes"].append(rec["status"])
-            if rec["status"] == "fail":
-                entry["fail_sigs"][_normalize_failure_sig(rec["message"])] += 1
+            entry["outcomes"].append(run_item["status"])
+            for fmsg in run_item["fail_messages"]:
+                entry["fail_sigs"][_normalize_failure_sig(fmsg)] += 1
 
     tests_out: list[dict[str, Any]] = []
     flaky_count = 0
@@ -973,9 +1005,12 @@ def _load_and_analyze(
                 sec_ids.add(fid)
                 if f.get("status") in TRIAGE_REQUIRED_STATUSES and not f.get("triage_reason"):
                     errors.append(f"security-findings.json: {fid} has status '{f.get('status')}' but missing 'triage_reason'")
-                ev = str(f.get("evidence", ""))
-                if SECRET_GUARD_RE.search(ev):
-                    errors.append(f"security-findings.json: {fid} appears to contain an unredacted secret pattern in 'evidence'")
+                for secret_field in ("title", "evidence", "remediation", "triage_reason", "rule_id"):
+                    fval = str(f.get(secret_field, ""))
+                    if fval and SECRET_GUARD_RE.search(fval):
+                        errors.append(
+                            f"security-findings.json: {fid} appears to contain an unredacted secret pattern in '{secret_field}'"
+                        )
                 for rid in f.get("req_ids", []) or []:
                     if rid not in req_by_id:
                         errors.append(f"security-findings.json: {fid} references unknown requirement '{rid}'")
@@ -1023,6 +1058,7 @@ def _load_and_analyze(
     flaky_dir = quality_dir / "flaky-history"
     if flaky_dir.is_dir() and any(flaky_dir.rglob("*.xml")):
         flaky_report = analyze_flaky_history(flaky_dir, quality_dir=quality_dir)
+        errors.extend(flaky_report.get("errors", []))
 
     # --- Requirement rollups & metrics ---
     req_rows: list[dict[str, Any]] = []
@@ -1143,7 +1179,10 @@ def _load_and_analyze(
         "req_rows": req_rows,
         "tc_by_id": tc_by_id,
         "tc_results": tc_results,
-        "security_findings": sorted(security_findings, key=lambda f: (str(f.get("severity", "")), str(f.get("id", "")))),
+        "security_findings": sorted(
+            security_findings,
+            key=lambda f: (SEVERITY_RANK.get(str(f.get("severity", "")), 9), str(f.get("id", ""))),
+        ),
         "perf_runs": sorted(perf_runs, key=lambda r: str(r.get("id", ""))),
         "flaky_report": flaky_report,
     }
@@ -1472,15 +1511,13 @@ def evaluate_gates(analysis: dict[str, Any], gates_cfg: dict[str, Any]) -> list[
         unv = m["unverified_must_ids"]
         add_check("require_all_must_verified", len(unv) == 0, unv, "all active Must REQs pass")
 
-    # v1.1 Security gates (evaluated when configured and findings exist or limit is explicitly set)
+    # v1.1 Security gates (default to 0 open Critical/High whenever security findings exist, or when explicitly set)
     if analysis["security_findings"] or "max_new_critical_security" in gates_cfg:
-        if "max_new_critical_security" in gates_cfg:
-            thr = gates_cfg["max_new_critical_security"]
-            add_check("max_new_critical_security", m["security_open_critical"] <= thr, m["security_open_critical"], f"<= {thr}")
+        thr = gates_cfg.get("max_new_critical_security", 0)
+        add_check("max_new_critical_security", m["security_open_critical"] <= thr, m["security_open_critical"], f"<= {thr}")
     if analysis["security_findings"] or "max_new_high_security" in gates_cfg:
-        if "max_new_high_security" in gates_cfg:
-            thr = gates_cfg["max_new_high_security"]
-            add_check("max_new_high_security", m["security_open_high"] <= thr, m["security_open_high"], f"<= {thr}")
+        thr = gates_cfg.get("max_new_high_security", 0)
+        add_check("max_new_high_security", m["security_open_high"] <= thr, m["security_open_high"], f"<= {thr}")
     if "max_open_medium_security" in gates_cfg:
         thr = gates_cfg["max_open_medium_security"]
         add_check("max_open_medium_security", m["security_open_medium"] <= thr, m["security_open_medium"], f"<= {thr}")

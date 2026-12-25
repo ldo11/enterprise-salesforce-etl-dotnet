@@ -18,6 +18,14 @@ on:
 permissions:
   contents: read
 
+env:
+  PYTHON_VERSION: "3.12"
+  QUALITY_SCRIPT: ".agents/skills/quality-app/scripts/quality.py"
+  QUALITY_DIR: "quality"
+  MATRIX_PATH: "quality/traceability-matrix.html"
+  K6_SMOKE_SCRIPT: "quality/perf/smoke.js"
+  K6_LOAD_SCRIPT: "quality/perf/load.js"
+
 jobs:
   perf-smoke:
     name: PR Perf Smoke (Local Ephemeral, Hard-Capped)
@@ -28,27 +36,39 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install k6 (pinned official release)
         uses: grafana/setup-k6-action@v1
 
-      - name: Start local demo server and run capped k6 smoke
+      - name: Resolve quality.py path
+        id: cli
         run: |
-          mkdir -p quality/results
-          python3 examples/demo-app/server.py --host 127.0.0.1 --port 8089 &
-          SERVER_PID=$!
-          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
-          sleep 1
-          APP_BASE_URL=http://127.0.0.1:8089 VUS=5 \
-            k6 run --summary-export quality/results/k6-smoke-summary.json examples/performance/k6/smoke.js
+          if [ -f "$QUALITY_SCRIPT" ]; then
+            echo "script=$QUALITY_SCRIPT" >> "$GITHUB_OUTPUT"
+          else
+            echo "script=tools/quality.py" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Generate matrix & enforce perf gates
+      - name: Start local app server and run capped k6 smoke
+        run: |
+          mkdir -p "$QUALITY_DIR/results"
+          # Replace with your repo's local server startup command, e.g.:
+          #   npm start &
+          #   SERVER_PID=$!; trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+          if [ -f "$K6_SMOKE_SCRIPT" ]; then
+            APP_BASE_URL=http://127.0.0.1:8089 VUS=5 DURATION_S=10 \
+              k6 run --summary-export "$QUALITY_DIR/results/k6-smoke-summary.json" "$K6_SMOKE_SCRIPT"
+          else
+            echo "Configure K6_SMOKE_SCRIPT ($K6_SMOKE_SCRIPT) and local server startup above."
+          fi
+
+      - name: Validate & generate traceability matrix
         if: always()
         run: |
           # Note: shared GitHub Actions runners exhibit CPU/IO jitter; PR smoke catches 5xx & severe regressions only.
-          python3 tools/quality.py matrix examples/demo-app/quality --out examples/demo-app/quality/traceability-matrix.html || true
-          python3 tools/quality.py validate examples/demo-app/quality
+          python3 "${{ steps.cli.outputs.script }}" validate "$QUALITY_DIR"
+          python3 "${{ steps.cli.outputs.script }}" matrix "$QUALITY_DIR" --out "$MATRIX_PATH"
 
       - name: Upload k6 summary and traceability matrix
         if: always()
@@ -57,9 +77,12 @@ jobs:
           name: perf-smoke-artifacts
           path: |
             quality/results/k6-smoke-summary.json
-            examples/demo-app/quality/traceability-matrix.html
+            quality/traceability-matrix.html
           if-no-files-found: warn
           retention-days: 14
+
+      - name: Enforce performance & quality gates
+        run: python3 "${{ steps.cli.outputs.script }}" gates "$QUALITY_DIR"
 
   perf-staging-load:
     name: Nightly / Manual Load (Authorized Staging ONLY)
@@ -69,9 +92,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
       - uses: grafana/setup-k6-action@v1
 
-      - name: Guard target authorization & warn about cost/parity
+      - name: Resolve quality.py path
+        id: cli
+        run: |
+          if [ -f "$QUALITY_SCRIPT" ]; then
+            echo "script=$QUALITY_SCRIPT" >> "$GITHUB_OUTPUT"
+          else
+            echo "script=tools/quality.py" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Guard target authorization & run capped load test
         env:
           TARGET_URL: ${{ vars.PERF_STAGING_BASE_URL }}
         run: |
@@ -80,15 +116,19 @@ jobs:
             exit 0
           fi
           echo "WARNING: Running capped load test (MAX_VUS=50) against authorized staging target. Monitor cloud egress/autoscaling costs."
-          mkdir -p quality/results
+          mkdir -p "$QUALITY_DIR/results"
           ALLOW_AUTHORIZED_TARGET=true APP_BASE_URL="$TARGET_URL" PEAK_VUS=20 \
-            k6 run --summary-export quality/results/k6-load-summary.json examples/performance/k6/load.js
+            k6 run --summary-export "$QUALITY_DIR/results/k6-load-summary.json" "$K6_LOAD_SCRIPT"
+          python3 "${{ steps.cli.outputs.script }}" matrix "$QUALITY_DIR" --out "$MATRIX_PATH"
+          python3 "${{ steps.cli.outputs.script }}" gates "$QUALITY_DIR"
 
-      - name: Upload staging load summary
+      - name: Upload staging load summary and traceability matrix
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: perf-load-artifacts
-          path: quality/results/k6-load-summary.json
+          path: |
+            quality/results/k6-load-summary.json
+            quality/traceability-matrix.html
           if-no-files-found: warn
           retention-days: 30
