@@ -11,8 +11,11 @@ Produce one self-contained, deterministic, print-friendly HTML file (`quality/tr
 
 - `quality/requirements.json`
 - `quality/test-cases.json`
-- Optional `quality/results/*.xml` (JUnit) and/or `quality/results/*.json`
+- Optional `quality/results/*.xml` (JUnit), `*.json` (test results or k6 summary export), `*.sarif` (SARIF 2.1.0 security findings), and `*.jtl` (JMeter CSV)
+- Optional `quality/security-findings.json`, `quality/perf-results.json`, and `quality/flaky-history/*.xml`
 - Optional `--generated-at <ISO-8601>` (omitted by default so repeated runs produce byte-identical output).
+
+When present, v1.1 automatically appends **Security Findings**, **Performance & Load Summary** (with baseline delta %), and **Flaky Test Detection** (ranked by flip rate with `[REQ-###][TC-###]` links) panels to the same single standalone HTML file.
 
 ## Triage Decision Table (Matrix Findings)
 

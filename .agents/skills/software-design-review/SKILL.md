@@ -7,6 +7,8 @@ description: Conduct structured, read-only software design and code reviews acro
 
 Evaluate a repository or change set systematically across four checklists. **Default mode is strictly read-only**: do not edit application source files, migrations, or configs unless the user explicitly requests implementation.
 
+> **Boundary vs `security-code-scanning`**: Keep this skill for broad architectural review across UI/UX, DB, security, and integration. For STRIDE threat modeling, automated scanners (Semgrep, CodeQL, SCA, gitleaks, Trivy, ZAP baseline), SARIF triage, and CWE/OWASP regression tests, invoke `security-code-scanning`.
+
 Checklists (load only the domains applicable to the target repo):
 - [references/ui-ux-checklist.md](references/ui-ux-checklist.md) — accessibility, responsiveness, loading/empty/error states, forms, typography/contrast.
 - [references/database-checklist.md](references/database-checklist.md) — schema, integrity, migrations, indexing, N+1, transactions, backup/restore.

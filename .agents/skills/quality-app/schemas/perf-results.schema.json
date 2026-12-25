@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ldo11/Quality-app-skill/schemas/perf-results.schema.json",
+  "title": "Performance Test Results Catalog",
+  "description": "Canonical performance/load test run metrics and baselines for Quality-app-skill v1.1.",
+  "type": "object",
+  "required": ["schema_version", "project", "runs"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "enum": ["1.0", "1.1"] },
+    "project": { "type": "string", "minLength": 1 },
+    "runs": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/run" }
+    }
+  },
+  "$defs": {
+    "metrics": {
+      "type": "object",
+      "required": ["requests_total", "rps", "p95_ms", "error_rate_pct"],
+      "additionalProperties": false,
+      "properties": {
+        "requests_total": { "type": "integer", "minimum": 0 },
+        "rps": { "type": "number", "minimum": 0 },
+        "p95_ms": { "type": "number", "minimum": 0 },
+        "p99_ms": { "type": "number", "minimum": 0 },
+        "error_rate_pct": { "type": "number", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "thresholds": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_p95_ms": { "type": "number", "minimum": 0 },
+        "max_p99_ms": { "type": "number", "minimum": 0 },
+        "max_error_rate_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "min_rps": { "type": "number", "minimum": 0 }
+      }
+    },
+    "baseline": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "p95_ms": { "type": "number", "minimum": 0 },
+        "p99_ms": { "type": "number", "minimum": 0 },
+        "rps": { "type": "number", "minimum": 0 },
+        "error_rate_pct": { "type": "number", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "run": {
+      "type": "object",
+      "required": [
+        "id",
+        "scenario",
+        "test_type",
+        "tool",
+        "environment",
+        "vus",
+        "duration_s",
+        "metrics"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^PERF-[0-9]{3,}$" },
+        "scenario": { "type": "string", "minLength": 3 },
+        "test_type": {
+          "type": "string",
+          "enum": ["smoke", "load", "stress", "spike", "soak", "breakpoint"]
+        },
+        "tool": { "type": "string", "enum": ["k6", "jmeter", "custom"] },
+        "environment": {
+          "type": "string",
+          "enum": ["local", "ci-ephemeral", "staging", "authorized-target"]
+        },
+        "vus": { "type": "integer", "minimum": 1 },
+        "duration_s": { "type": "number", "minimum": 0 },
+        "req_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^REQ-[0-9]{3,}$" }
+        },
+        "tc_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^TC-[0-9]{3,}$" }
+        },
+        "metrics": { "$ref": "#/$defs/metrics" },
+        "thresholds": { "$ref": "#/$defs/thresholds" },
+        "baseline": { "$ref": "#/$defs/baseline" },
+        "thresholds_passed": { "type": "boolean" },
+        "notes": { "type": "string" }
+      }
+    }
+  }
+}

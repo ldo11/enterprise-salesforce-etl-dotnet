@@ -1,0 +1,62 @@
+name: Flaky Test Detection
+
+on:
+  schedule:
+    # Nightly repeated runs at 03:30 UTC
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+    inputs:
+      repeat_count:
+        description: "Number of repeated test runs (3-10)"
+        required: false
+        default: "3"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  detect-flaky:
+    name: Repeat Runs & Rank Flaky Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Execute repeated test runs into quality/flaky-history/
+        env:
+          REPEATS: ${{ inputs.repeat_count || '3' }}
+        run: |
+          mkdir -p quality/flaky-history
+          for i in $(seq 1 "$REPEATS"); do
+            echo "=== Repeat run $i/$REPEATS ==="
+            # Replace with your repo's real command emitting JUnit XML:
+            #   pytest --junitxml="quality/flaky-history/run-0$i.xml" || true
+            #   npx playwright test --reporter=junit --output="quality/flaky-history/run-0$i.xml" || true
+            echo "Placeholder: emit run-0$i.xml into quality/flaky-history/"
+          done
+
+      - name: Analyze flaky history and rank flip rates
+        if: always()
+        run: |
+          if ls quality/flaky-history/*.xml >/dev/null 2>&1; then
+            python3 .agents/skills/quality-app/scripts/quality.py flaky quality/flaky-history \
+              --quality-dir quality --out quality/flaky-report.json
+          else
+            echo "No JUnit XML run files produced; configure test runner step above."
+          fi
+
+      - name: Upload flaky report and history artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: flaky-detection-report
+          path: |
+            quality/flaky-report.json
+            quality/flaky-history/*.xml
+          if-no-files-found: warn
+          retention-days: 30

@@ -9,7 +9,7 @@
   "properties": {
     "schema_version": {
       "type": "string",
-      "enum": ["1.0"]
+      "enum": ["1.0", "1.1"]
     },
     "min_requirement_coverage_pct": {
       "type": "number",
@@ -51,6 +51,54 @@
     },
     "require_all_must_verified": {
       "type": "boolean"
+    },
+    "max_new_critical_security": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_new_high_security": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_open_medium_security": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "require_regression_tc_for_fixed_security": {
+      "type": "boolean"
+    },
+    "max_perf_p95_ms": {
+      "type": "number",
+      "minimum": 0
+    },
+    "max_perf_p99_ms": {
+      "type": "number",
+      "minimum": 0
+    },
+    "max_perf_error_rate_pct": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "min_perf_rps": {
+      "type": "number",
+      "minimum": 0
+    },
+    "max_perf_latency_regression_pct": {
+      "type": "number",
+      "minimum": 0
+    },
+    "fail_on_perf_threshold_breach": {
+      "type": "boolean"
+    },
+    "max_flaky_tests": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "max_flaky_rate_pct": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 100
     }
   }
 }

@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ldo11/Quality-app-skill/schemas/security-findings.schema.json",
+  "title": "Security Findings Catalog",
+  "description": "Canonical redacted security findings catalog for Quality-app-skill v1.1.",
+  "type": "object",
+  "required": ["schema_version", "project", "findings"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "enum": ["1.0", "1.1"] },
+    "project": { "type": "string", "minLength": 1 },
+    "tools_run": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 }
+    },
+    "findings": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/finding" }
+    }
+  },
+  "$defs": {
+    "finding": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "severity",
+        "source_tool",
+        "cwe",
+        "owasp",
+        "file",
+        "evidence",
+        "exploitability",
+        "remediation",
+        "status"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^SEC-[0-9]{3,}$" },
+        "title": { "type": "string", "minLength": 3 },
+        "severity": {
+          "type": "string",
+          "enum": ["critical", "high", "medium", "low", "info"]
+        },
+        "source_tool": {
+          "type": "string",
+          "enum": [
+            "semgrep",
+            "codeql",
+            "dependabot",
+            "npm-audit",
+            "pip-audit",
+            "dotnet-audit",
+            "gitleaks",
+            "trivy",
+            "zap",
+            "stride",
+            "manual"
+          ]
+        },
+        "rule_id": { "type": "string", "minLength": 1 },
+        "cwe": { "type": "string", "pattern": "^CWE-[0-9]+$" },
+        "owasp": { "type": "string", "minLength": 3 },
+        "file": { "type": "string", "minLength": 1 },
+        "line": { "type": "integer", "minimum": 1 },
+        "evidence": { "type": "string", "minLength": 5 },
+        "exploitability": {
+          "type": "string",
+          "enum": ["high", "medium", "low"]
+        },
+        "remediation": { "type": "string", "minLength": 5 },
+        "status": {
+          "type": "string",
+          "enum": ["open", "baseline", "false_positive", "accepted_risk", "fixed"]
+        },
+        "triage_reason": { "type": "string", "minLength": 5 },
+        "review_by": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+        "req_ids": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^REQ-[0-9]{3,}$" }
+        },
+        "regression_tc_id": { "type": "string", "pattern": "^TC-[0-9]{3,}$" }
+      }
+    }
+  }
+}

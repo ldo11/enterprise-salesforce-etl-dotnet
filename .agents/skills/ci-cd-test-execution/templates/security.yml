@@ -1,0 +1,95 @@
+name: Security Scan
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    # Weekly full dependency & container scan (Monday 03:00 UTC)
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  secret-scan:
+    name: Secret Scan (gitleaks, redacted)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks (redacted SARIF)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+          GITLEAKS_ENABLE_SUMMARY: "true"
+
+  sast-semgrep:
+    name: SAST (Semgrep OSS)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Semgrep OSS rulesets
+        run: |
+          mkdir -p quality/results
+          docker run --rm -v "${{ github.workspace }}:/src" semgrep/semgrep \
+            semgrep scan --config p/owasp-top-ten --config p/secrets \
+            --sarif --output /src/quality/results/semgrep.sarif /src || true
+
+      - name: Upload Semgrep SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-sarif
+          path: quality/results/semgrep.sarif
+          if-no-files-found: warn
+          retention-days: 30
+
+  sca-and-trivy:
+    name: Dependency SCA & Trivy FS/IaC
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Trivy filesystem & config scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig
+          severity: HIGH,CRITICAL
+          format: sarif
+          output: quality/results/trivy.sarif
+          exit-code: "0"
+
+      - name: Upload Trivy SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-sarif
+          path: quality/results/trivy.sarif
+          if-no-files-found: warn
+          retention-days: 30
+
+  # Optional DAST baseline (ONLY against ephemeral local server or authorized staging URL)
+  # zap-baseline:
+  #   name: DAST Baseline (OWASP ZAP passive — local/authorized staging only)
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - name: Run ZAP baseline against local app
+  #       run: |
+  #         docker run --rm --network host ghcr.io/zaproxy/zaproxy:stable \
+  #           zap-baseline.py -t http://127.0.0.1:3000 -r zap-report.html

@@ -10,6 +10,10 @@ Automate test execution, traceability matrix generation, artifact archival, and 
 Ready-to-adapt templates:
 - [templates/github-actions-quality.yml](templates/github-actions-quality.yml) — PR gate + nightly schedule, matrix sharding, fan-in `if: always()` matrix & artifact upload, OIDC example, minimal permissions.
 - [templates/azure-pipelines-quality.yml](templates/azure-pipelines-quality.yml) — Azure Pipelines equivalent with `strategy.parallel`, `PublishTestResults@2`, `condition: always()` artifact upload, and Workload Identity OIDC note.
+- [templates/security.yml](templates/security.yml) — gitleaks (redacted), Semgrep OSS, Trivy FS/IaC, and commented ZAP baseline (local/authorized staging only).
+- [templates/codeql.yml](templates/codeql.yml) — separate CodeQL workflow (Owner Decision 2B) with `security-events: write`.
+- [templates/performance.yml](templates/performance.yml) — capped PR k6 smoke (local ephemeral) vs nightly/manual staging load test with cost/parity guards.
+- [templates/flaky-detection.yml](templates/flaky-detection.yml) — nightly/manual repeated JUnit XML runs + `quality.py flaky` ranked report artifact.
 
 ## Inputs
 

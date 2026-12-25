@@ -36,6 +36,12 @@ Always convert vague quality goals into numeric or binary testable statements:
 | `compatibility` | "Works everywhere" | "Renders without horizontal overflow at 375 px mobile and 1440 px desktop viewports" |
 | `compliance` | "Privacy compliant" | "Audit logs redact passwords, tokens, and session cookies before persistence" |
 
+### v1.1 Security, Performance & Reliability NFR Templates
+
+- **Security scan gate**: `"Zero new (open) Critical/High findings across Semgrep, gitleaks, SCA, and manual CWE/OWASP audit; every fixed Critical/High finding links a passing [REQ-###][TC-###] regression test."`
+- **Performance budget**: `"Under a capped 5-VU / 10s CI smoke (or 25-VU staging load), GET /api/tasks meets p95 <= 300 ms, error rate <= 1.0%, and regresses <= 25% vs baseline."`
+- **Test stability**: `"PR suite keeps flaky rate <= 5% and quarantined test count within quality-gates.json budget with 14-day max quarantine expiry."`
+
 ## 4. Versioning & Change-Impact Analysis Procedure
 
 When a requirement changes materially:
