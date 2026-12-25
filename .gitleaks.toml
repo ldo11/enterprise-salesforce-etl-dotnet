@@ -1,0 +1,16 @@
+title = "Quality-app-skill gitleaks configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore generated/lock/fixture paths that contain synthetic documentation examples only"
+paths = [
+  '''node_modules/''',
+  '''vendor/''',
+  '''package-lock\.json$''',
+  '''composer\.lock$''',
+  '''docs/PLAN.*\.md$''',
+  '''quality/traceability-matrix\.html$''',
+  '''examples/demo-app/quality/traceability-matrix\.html$'''
+]

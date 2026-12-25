@@ -1,0 +1,124 @@
+# Azure Pipelines equivalent for Quality-app-skill
+# Includes PR gate + nightly schedule, parallel sharding, JUnit publishing,
+# always() traceability-matrix artifact upload, and quality-gate enforcement.
+#
+# Secrets hygiene: use Azure DevOps Workload Identity Federation (OIDC)
+# service connections instead of static client secrets or PATs.
+
+trigger:
+  branches:
+    include:
+      - main
+
+pr:
+  branches:
+    include:
+      - main
+
+schedules:
+  - cron: "0 2 * * *"
+    displayName: Nightly full regression
+    branches:
+      include:
+        - main
+    always: true
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  PYTHON_VERSION: "3.12"
+  QUALITY_SCRIPT: ".agents/skills/quality-app/scripts/quality.py"
+  QUALITY_DIR: "quality"
+  MATRIX_PATH: "quality/traceability-matrix.html"
+
+stages:
+  - stage: TestShards
+    displayName: Execute Sharded Tests
+    jobs:
+      - job: RunTests
+        displayName: Test Shard
+        timeoutInMinutes: 20
+        strategy:
+          parallel: 2
+        steps:
+          - checkout: self
+
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: "$(PYTHON_VERSION)"
+
+          # Optional OIDC service connection example (no static secrets):
+          # - task: AzureCLI@2
+          #   inputs:
+          #     azureSubscription: "<workload-identity-service-connection>"
+          #     scriptType: bash
+          #     scriptLocation: inlineScript
+          #     inlineScript: echo "Authenticated via Workload Identity Federation"
+
+          - script: |
+              mkdir -p "$(QUALITY_DIR)/results"
+              # Replace with your repo's real command using System.JobPositionInPhase / System.TotalJobsInPhase:
+              #   npx playwright test --shard="$SHARD_INDEX/$SHARD_TOTAL"
+              #   pytest --junitxml="$(QUALITY_DIR)/results/pytest-shard-$SHARD_INDEX.xml"
+              echo "Running shard $(System.JobPositionInPhase)/$(System.TotalJobsInPhase)"
+            displayName: Run automated tests for shard
+
+          - task: PublishTestResults@2
+            condition: always()
+            inputs:
+              testResultsFormat: JUnit
+              testResultsFiles: "$(QUALITY_DIR)/results/*.xml"
+              failTaskOnFailedTests: false
+              testRunTitle: "Quality Shard $(System.JobPositionInPhase)"
+
+          - publish: "$(QUALITY_DIR)/results"
+            artifact: "junit-results-shard-$(System.JobPositionInPhase)"
+            condition: always()
+
+  - stage: QualityGate
+    displayName: Validate, Matrix & Quality Gates
+    dependsOn: TestShards
+    condition: always()
+    jobs:
+      - job: EvaluateGates
+        displayName: Traceability & Threshold Enforcement
+        timeoutInMinutes: 10
+        steps:
+          - checkout: self
+
+          - task: UsePythonVersion@0
+            inputs:
+              versionSpec: "$(PYTHON_VERSION)"
+
+          - task: DownloadPipelineArtifact@2
+            continueOnError: true
+            inputs:
+              buildType: current
+              patterns: "junit-results-shard-*/*"
+              targetPath: "$(QUALITY_DIR)/results"
+
+          - script: |
+              if [ -f "$(QUALITY_SCRIPT)" ]; then
+                SCRIPT="$(QUALITY_SCRIPT)"
+              else
+                SCRIPT="tools/quality.py"
+              fi
+              echo "##vso[task.setvariable variable=RESOLVED_SCRIPT]$SCRIPT"
+            displayName: Resolve quality.py path
+
+          - script: python3 "$(RESOLVED_SCRIPT)" validate "$(QUALITY_DIR)"
+            condition: always()
+            displayName: Validate requirements, test cases, and JUnit mapping
+
+          - script: python3 "$(RESOLVED_SCRIPT)" matrix "$(QUALITY_DIR)" --out "$(MATRIX_PATH)"
+            condition: always()
+            displayName: Generate standalone HTML traceability matrix
+
+          - publish: "$(MATRIX_PATH)"
+            artifact: traceability-matrix
+            condition: always()
+            displayName: Upload traceability matrix artifact
+
+          - script: python3 "$(RESOLVED_SCRIPT)" gates "$(QUALITY_DIR)"
+            displayName: Enforce quality gates

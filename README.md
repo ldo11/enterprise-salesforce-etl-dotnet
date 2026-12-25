@@ -73,7 +73,7 @@ All entities map cleanly to **standard Salesforce objects** using a single custo
 ## Key Engineering Decisions & Trade-Offs
 
 1. **Eliminating Salesforce `UNABLE_TO_LOCK_ROW` Contention via SQL Covering Indexes:**
-   When Salesforce Bulk API 2.0 processes child batches (`Contact`, `Opportunity`) in parallel on the server, child rows referencing the same parent `Account` lock that parent record. If rows for `GW-AGY-1001` are scattered across parallel batches, Salesforce throws `UNABLE_TO_LOCK_ROW`. Both `SqlGuidewireOdsReader` and the covering indexes in [01_init_guidewire_ods.sql](file:///c:/Repos/enterprise-salesforce-etl-dotnet/sql/01_init_guidewire_ods.sql) sort child deltas by `ParentProducerCode` / `ProducerCode` so siblings co-locate in the same chunk.
+   When Salesforce Bulk API 2.0 processes child batches (`Contact`, `Opportunity`) in parallel on the server, child rows referencing the same parent `Account` lock that parent record. If rows for `GW-AGY-1001` are scattered across parallel batches, Salesforce throws `UNABLE_TO_LOCK_ROW`. Both `SqlGuidewireOdsReader` and the covering indexes in [01_init_guidewire_ods.sql](sql/01_init_guidewire_ods.sql) sort child deltas by `ParentProducerCode` / `ProducerCode` so siblings co-locate in the same chunk.
 2. **Flat `O(1)` Extraction Memory via `SqlDataReader` + `IAsyncEnumerable<T>`:**
    Source tables are never buffered into a `List<T>` or `DataTable`. Rows stream directly from `SqlDataReader` (`CommandBehavior.SequentialAccess`) through `CsvChunkingProcessor`, which flushes UTF-8 BOM-free CSV chunks strictly under Salesforce's 150 MB payload limit (default 100 MiB).
 3. **Strict Bulk API 2.0 CSV Protocol (`LF` + `#N/A` + External ID Headers):**
@@ -89,10 +89,10 @@ All entities map cleanly to **standard Salesforce objects** using a single custo
 
 ## Solution Structure
 
-- [src/Etl.Core](file:///c:/Repos/enterprise-salesforce-etl-dotnet/src/Etl.Core): Domain entities, Salesforce DTOs, `GuidewireToSalesforceMapper`, BOM-free `Rfc4180CsvStreamWriter` / `Rfc4180CsvReader`, `< 150 MB` `CsvChunkingProcessor`, and `EtlSyncOrchestrator`.
-- [src/Etl.Infrastructure](file:///c:/Repos/enterprise-salesforce-etl-dotnet/src/Etl.Infrastructure): `SqlGuidewireOdsReader`, `SqlEtlStateStore` (`SqlBulkCopy`), `SqlGuidewireOdsSeeder`, `SalesforceAuthClient` (OAuth 2.0 Client Credentials), `SalesforceBulkApiClient` (Polly backoff + jitter), and `MockSalesforceBulkClient`.
-- [src/Etl.Worker](file:///c:/Repos/enterprise-salesforce-etl-dotnet/src/Etl.Worker): `.NET 8` CLI Worker host supporting `--seed`, `--run-sync`, and `--in-memory-ods`.
-- [tests/Etl.Tests](file:///c:/Repos/enterprise-salesforce-etl-dotnet/tests/Etl.Tests): xUnit test suite covering domain status transitions, binary CSV `LF`/`#N/A` invariants, chunk splitting, Polly HTTP `429`/`503` retries, and 4,000-row end-to-end reconciliation.
+- [src/Etl.Core](src/Etl.Core): Domain entities, Salesforce DTOs, `GuidewireToSalesforceMapper`, BOM-free `Rfc4180CsvStreamWriter` / `Rfc4180CsvReader`, `< 150 MB` `CsvChunkingProcessor`, and `EtlSyncOrchestrator`.
+- [src/Etl.Infrastructure](src/Etl.Infrastructure): `SqlGuidewireOdsReader`, `SqlEtlStateStore` (`SqlBulkCopy`), `SqlGuidewireOdsSeeder`, `SalesforceAuthClient` (OAuth 2.0 Client Credentials), `SalesforceBulkApiClient` (Polly backoff + jitter), and `MockSalesforceBulkClient`.
+- [src/Etl.Worker](src/Etl.Worker): `.NET 8` CLI Worker host supporting `--seed`, `--run-sync`, and `--in-memory-ods`.
+- [tests/Etl.Tests](tests/Etl.Tests): xUnit test suite covering domain status transitions, binary CSV `LF`/`#N/A` invariants, chunk splitting, Polly HTTP `429`/`503` retries, and 4,000-row end-to-end reconciliation.
 
 ---
 
@@ -155,3 +155,19 @@ dotnet run --project src/Etl.Worker -c Release -- --in-memory-ods --seed --run-s
    ```bash
    dotnet run --project src/Etl.Worker -- --seed --run-sync
    ```
+
+---
+
+## Quality & Traceability (`Quality-app-skill`)
+
+This repository applies [`Quality-app-skill`](https://github.com/ldo11/Quality-app-skill) under [`quality/`](quality/):
+
+- **Requirements**: [`quality/requirements.json`](quality/requirements.json) (7 inferred functional/NFR requirements).
+- **Test Cases**: [`quality/test-cases.json`](quality/test-cases.json) (13 xUnit tests mapped 1:1 with zero orphans).
+- **Design Review (Read-Only)**: [`quality/design-review-report.md`](quality/design-review-report.md).
+- **Traceability Matrix**: [`quality/traceability-matrix.html`](quality/traceability-matrix.html) (regenerated in CI from live `dotnet test` TRX results converted to tagged JUnit XML via `quality/trx_to_junit.py`).
+- **Quality Gates**: [`quality/quality-gates.json`](quality/quality-gates.json) enforced on every PR and push to `main`.
+
+## License
+
+MIT © 2026 [ldo11](LICENSE)

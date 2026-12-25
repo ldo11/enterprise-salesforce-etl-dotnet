@@ -1,0 +1,137 @@
+name: Quality Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    # Nightly full regression at 02:00 UTC
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "3.12"
+  QUALITY_SCRIPT: ".agents/skills/quality-app/scripts/quality.py"
+  QUALITY_DIR: "quality"
+  MATRIX_PATH: "quality/traceability-matrix.html"
+
+jobs:
+  test-shards:
+    name: Test Shard (${{ matrix.shard }}/2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Grant id-token: write only on jobs that actually authenticate via cloud OIDC.
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Optional OIDC example (uncomment and configure provider role/audience):
+      # - name: Configure cloud credentials via OIDC (no static secrets)
+      #   uses: aws-actions/configure-aws-credentials@v4
+      #   with:
+      #     role-to-assume: ${{ vars.CI_OIDC_ROLE_ARN }}
+      #     aws-region: us-east-1
+
+      - name: Setup Node.js (replace with Python/Java setup if not Playwright)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run automated tests for shard
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SHARD_TOTAL: "2"
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          mkdir -p "$QUALITY_DIR/results"
+          # Replace with your repo's real command, e.g.:
+          #   npx playwright test --shard="$SHARD_INDEX/$SHARD_TOTAL"
+          #   pytest --junitxml="$QUALITY_DIR/results/pytest-shard-$SHARD_INDEX.xml"
+          #   mvn test
+          echo "Running shard $SHARD_INDEX/$SHARD_TOTAL for event $EVENT_NAME"
+
+      - name: Upload shard JUnit XML results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-results-shard-${{ matrix.shard }}
+          path: quality/results/*.xml
+          if-no-files-found: warn
+          retention-days: 14
+
+  quality-gate:
+    name: Validate, Matrix & Quality Gates
+    needs: test-shards
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Download all shard JUnit XML results
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: junit-results-shard-*
+          merge-multiple: true
+          path: quality/results
+
+      - name: Resolve quality.py path
+        id: cli
+        run: |
+          if [ -f "$QUALITY_SCRIPT" ]; then
+            echo "script=$QUALITY_SCRIPT" >> "$GITHUB_OUTPUT"
+          else
+            echo "script=tools/quality.py" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Validate requirements, test cases, and JUnit mapping
+        if: always()
+        run: python3 "${{ steps.cli.outputs.script }}" validate "$QUALITY_DIR"
+
+      - name: Generate standalone HTML traceability matrix
+        if: always()
+        run: python3 "${{ steps.cli.outputs.script }}" matrix "$QUALITY_DIR" --out "$MATRIX_PATH"
+
+      - name: Upload traceability matrix artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: traceability-matrix
+          path: quality/traceability-matrix.html
+          retention-days: 30
+
+      - name: Upload combined JUnit XML artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: junit-results-combined
+          path: quality/results/*
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Enforce quality gates
+        run: python3 "${{ steps.cli.outputs.script }}" gates "$QUALITY_DIR"

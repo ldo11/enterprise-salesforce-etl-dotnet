@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/ldo11/Quality-app-skill/schemas/flaky-report.schema.json",
+  "title": "Flaky Test Detection Report",
+  "description": "Output report produced by tools/quality.py flaky across repeated JUnit XML runs.",
+  "type": "object",
+  "required": ["schema_version", "runs_analyzed", "summary", "tests"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": { "type": "string", "enum": ["1.1"] },
+    "runs_analyzed": { "type": "integer", "minimum": 0 },
+    "summary": {
+      "type": "object",
+      "required": ["total_tests", "flaky_count", "stable_pass_count", "stable_fail_count", "flaky_rate_pct"],
+      "additionalProperties": false,
+      "properties": {
+        "total_tests": { "type": "integer", "minimum": 0 },
+        "flaky_count": { "type": "integer", "minimum": 0 },
+        "stable_pass_count": { "type": "integer", "minimum": 0 },
+        "stable_fail_count": { "type": "integer", "minimum": 0 },
+        "flaky_rate_pct": { "type": "number", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "tests": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["test_key", "verdict", "runs", "passed", "failed", "flips", "flip_rate_pct"],
+        "additionalProperties": false,
+        "properties": {
+          "test_key": { "type": "string", "minLength": 1 },
+          "req_ids": { "type": "array", "items": { "type": "string" } },
+          "tc_ids": { "type": "array", "items": { "type": "string" } },
+          "verdict": { "type": "string", "enum": ["flaky", "stable-pass", "stable-fail", "inconclusive"] },
+          "runs": { "type": "integer", "minimum": 1 },
+          "passed": { "type": "integer", "minimum": 0 },
+          "failed": { "type": "integer", "minimum": 0 },
+          "skipped": { "type": "integer", "minimum": 0 },
+          "flips": { "type": "integer", "minimum": 0 },
+          "flip_rate_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+          "outcomes": { "type": "array", "items": { "type": "string" } },
+          "failure_clusters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["signature", "count"],
+              "additionalProperties": false,
+              "properties": {
+                "signature": { "type": "string" },
+                "count": { "type": "integer", "minimum": 1 }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

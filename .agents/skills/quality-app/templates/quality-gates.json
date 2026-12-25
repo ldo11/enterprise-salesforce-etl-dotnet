@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.1",
+  "min_requirement_coverage_pct": 90,
+  "min_must_coverage_pct": 100,
+  "min_pass_rate_pct": 100,
+  "max_failed_tests": 0,
+  "max_blocked_tests": 0,
+  "max_orphan_requirements": 0,
+  "max_orphan_tests": 0,
+  "max_quarantined_tests": 2,
+  "fail_on_stale_tests": false,
+  "require_all_must_verified": true,
+  "max_new_critical_security": 0,
+  "max_new_high_security": 0,
+  "fail_on_perf_threshold_breach": true
+}

@@ -1,0 +1,40 @@
+{
+  "schema_version": "1.1",
+  "project": "enterprise-salesforce-etl-dotnet",
+  "tools_run": ["manual", "stride"],
+  "findings": [
+    {
+      "id": "SEC-001",
+      "title": "Inline local-dev SQL Server credential in committed appsettings.json",
+      "severity": "medium",
+      "source_tool": "manual",
+      "rule_id": "hardcoded-local-db-cred",
+      "cwe": "CWE-798",
+      "owasp": "A07:2021",
+      "file": "src/Etl.Worker/appsettings.json",
+      "line": 3,
+      "evidence": "Connection string contains an inline local-Docker sa password literal (value intentionally redacted).",
+      "exploitability": "low",
+      "remediation": "Move local Docker password to env var ConnectionStrings__GuidewireOds or dotnet user-secrets.",
+      "status": "baseline",
+      "triage_reason": "Local-Docker-only evaluation credential; advisory medium debt flagged for owner cleanup.",
+      "review_by": "2027-03-31"
+    },
+    {
+      "id": "SEC-002",
+      "title": "Specific Salesforce Dev org subdomain referenced in README",
+      "severity": "low",
+      "source_tool": "stride",
+      "rule_id": "stride-info-disclosure-url",
+      "cwe": "CWE-200",
+      "owasp": "A05:2021",
+      "file": "README.md",
+      "evidence": "Live Salesforce Developer Edition My Domain URL cited directly in Option C setup instructions.",
+      "exploitability": "low",
+      "remediation": "Replace with <YOUR_MY_DOMAIN_URL> placeholder.",
+      "status": "baseline",
+      "triage_reason": "Public dev-org placeholder cleanup queued for owner.",
+      "review_by": "2027-03-31"
+    }
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "schema_version": "1.0",
+  "project": "enterprise-salesforce-etl-dotnet",
+  "requirements": [
+    {
+      "id": "REQ-001",
+      "title": "Map Guidewire commercial P&C JobStatus values to Salesforce Opportunity StageName",
+      "type": "functional",
+      "description": "GuidewireToSalesforceMapper translates all supported PolicyCenter JobStatus values to Salesforce StageName and throws on unsupported statuses.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "A valid Guidewire JobStatus value", "when": "MapJobStatusToStageName runs", "then": "Returns the corresponding Salesforce Opportunity StageName" },
+        { "given": "An unsupported JobStatus value", "when": "MapJobStatusToStageName runs", "then": "Throws an explicit exception rather than silently defaulting" }
+      ],
+      "owner": "ldo11",
+      "source": "src/Etl.Core/Mapping/GuidewireToSalesforceMapper.cs",
+      "version": 1,
+      "inferred": true,
+      "tags": ["mapping", "domain"]
+    },
+    {
+      "id": "REQ-002",
+      "title": "Map Guidewire ProducerCode, Contact, and JobSubmission entities to Salesforce DTOs",
+      "type": "functional",
+      "description": "Entity mappers populate Account, Contact, and Opportunity DTOs using Legacy_ID__c external IDs, preserving explicit nulls for clearing and synthesizing Opportunity titles when missing.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "Guidewire source entities with optional null fields", "when": "Entity mapper runs", "then": "Outputs Salesforce DTOs preserving null tokens and external ID relationships" }
+      ],
+      "owner": "ldo11",
+      "source": "src/Etl.Core/Mapping/GuidewireToSalesforceMapper.cs",
+      "version": 1,
+      "depends_on": ["REQ-001"],
+      "inferred": true,
+      "tags": ["mapping", "salesforce"]
+    },
+    {
+      "id": "REQ-003",
+      "title": "Redact PII fields during Contact mapping",
+      "type": "nfr",
+      "nfr_category": "compliance",
+      "description": "Contact mapping and DLQ handling avoid leaking raw sensitive PII into logs or error telemetry.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "A Contact entity with email/phone values", "when": "Mapper formats log/DLQ representation", "then": "PII values are redacted while preserving explicit null clearing semantics" }
+      ],
+      "owner": "ldo11",
+      "source": "tests/Etl.Tests/Mapping/GuidewireToSalesforceMapperTests.cs",
+      "version": 1,
+      "inferred": true,
+      "tags": ["pii", "security"]
+    },
+    {
+      "id": "REQ-004",
+      "title": "Emit UTF-8 BOM-free, strict LF RFC 4180 CSV with Salesforce #N/A null tokens",
+      "type": "nfr",
+      "nfr_category": "compatibility",
+      "description": "CSV writer/reader enforces UTF-8 without BOM, LF (0x0A) line endings, #N/A null clearing tokens, and lossless round-tripping of quoted commas and embedded newlines.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "Records containing commas, quotes, embedded newlines, and SQL NULLs", "when": "CSV stream writer and reader execute", "then": "Output has no BOM, strict LF delimiters, #N/A tokens, and round-trips accurately" }
+      ],
+      "owner": "ldo11",
+      "source": "src/Etl.Core/Csv/Rfc4180CsvStreamWriter.cs",
+      "version": 1,
+      "inferred": true,
+      "tags": ["csv", "protocol"]
+    },
+    {
+      "id": "REQ-005",
+      "title": "Split CSV payloads strictly below Salesforce Bulk API 2.0 150 MB ceiling",
+      "type": "nfr",
+      "nfr_category": "reliability",
+      "description": "CsvChunkingProcessor splits batches below maxChunkBytes repeating headers per chunk and rejects configurations at or above the 150 MB platform ceiling.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "A stream exceeding the configured chunk ceiling", "when": "Chunking processor runs", "then": "Produces multiple chunks each under ceiling with repeated headers" },
+        { "given": "maxChunkBytes >= 150 MB", "when": "Chunking processor initializes", "then": "Throws an explicit configuration exception" }
+      ],
+      "owner": "ldo11",
+      "source": "src/Etl.Core/Csv/CsvChunkingProcessor.cs",
+      "version": 1,
+      "depends_on": ["REQ-004"],
+      "inferred": true,
+      "tags": ["csv", "boundary"]
+    },
+    {
+      "id": "REQ-006",
+      "title": "Reconcile parent-to-child ETL sync, isolate invalid rows to DLQ, and protect watermarks",
+      "type": "functional",
+      "description": "EtlSyncOrchestrator syncs Account -> Contact -> Opportunity, isolates the 12 invalid seeded rows into the DLQ, supports idempotent delta updates, and advances watermarks only on fatal-error-free completion.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "4,000 seeded records including 12 malformed child rows", "when": "ExecuteSyncAsync completes", "then": "3,988 valid rows upsert, 12 land in DLQ, and re-running delta sync is idempotent" },
+        { "given": "A child entity throws a fatal transport exception", "when": "ExecuteSyncAsync aborts", "then": "High-watermarks do not advance" }
+      ],
+      "owner": "ldo11",
+      "source": "src/Etl.Core/Orchestration/EtlSyncOrchestrator.cs",
+      "version": 1,
+      "depends_on": ["REQ-002", "REQ-005"],
+      "inferred": true,
+      "tags": ["orchestration", "idempotency", "dlq"]
+    },
+    {
+      "id": "REQ-007",
+      "title": "Retry transient HTTP 429/503 responses and reject invalid CRLF Bulk payloads",
+      "type": "nfr",
+      "nfr_category": "reliability",
+      "description": "SalesforceBulkApiClient uses Polly backoff retry policies for transient HTTP 429 and 503 responses during the 5-step Bulk API 2.0 lifecycle, while MockSalesforceBulkClient rejects unquoted CRLF payloads.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "Mock HTTP handler returns 429 and 503 before 200", "when": "UpsertCsvStreamAsync executes", "then": "Retries with backoff and completes all 5 Bulk API steps" },
+        { "given": "A payload with unquoted CRLF line endings", "when": "MockSalesforceBulkClient ingests it", "then": "Rejects the payload explicitly" }
+      ],
+      "owner": "ldo11",
+      "source": "src/Etl.Infrastructure/Salesforce/SalesforceBulkApiClient.cs",
+      "version": 1,
+      "depends_on": ["REQ-004"],
+      "inferred": true,
+      "tags": ["resilience", "integration"]
+    }
+  ]
+}

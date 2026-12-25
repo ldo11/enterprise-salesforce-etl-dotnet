@@ -1,0 +1,167 @@
+name: Security Scan
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    # Weekly full dependency & container scan (Monday 03:00 UTC)
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "3.12"
+  QUALITY_SCRIPT: ".agents/skills/quality-app/scripts/quality.py"
+  QUALITY_DIR: "quality"
+  MATRIX_PATH: "quality/traceability-matrix.html"
+
+jobs:
+  secret-scan:
+    name: Secret Scan (gitleaks, redacted)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Configure optional .gitleaks.toml
+        run: |
+          if [ -f ".gitleaks.toml" ]; then
+            echo "GITLEAKS_CONFIG=.gitleaks.toml" >> "$GITHUB_ENV"
+          elif [ -f ".agents/skills/security-code-scanning/templates/gitleaks.toml" ]; then
+            echo "GITLEAKS_CONFIG=.agents/skills/security-code-scanning/templates/gitleaks.toml" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run gitleaks (fails on leaked secrets; never prints raw values)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_SUMMARY: "true"
+
+  sast-semgrep:
+    name: SAST (Semgrep OSS)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Semgrep OSS rulesets (SARIF ingested by security-gate)
+        run: |
+          mkdir -p "$QUALITY_DIR/results"
+          docker run --rm -v "${{ github.workspace }}:/src" semgrep/semgrep \
+            semgrep scan --config p/owasp-top-ten --config p/secrets \
+            --sarif --output "/src/$QUALITY_DIR/results/semgrep.sarif" /src
+
+      - name: Upload Semgrep SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-sarif
+          path: quality/results/semgrep.sarif
+          if-no-files-found: warn
+          retention-days: 30
+
+  sca-and-trivy:
+    name: Dependency SCA & Trivy FS/IaC
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Trivy filesystem & config scan (SARIF ingested by security-gate)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,misconfig
+          severity: HIGH,CRITICAL
+          format: sarif
+          output: quality/results/trivy.sarif
+          exit-code: "0"
+
+      - name: Upload Trivy SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: trivy-sarif
+          path: quality/results/trivy.sarif
+          if-no-files-found: warn
+          retention-days: 30
+
+  security-gate:
+    name: Ingest SARIF, Matrix & Security Gates
+    needs: [secret-scan, sast-semgrep, sca-and-trivy]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Download SARIF artifacts into quality/results
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "*-sarif"
+          merge-multiple: true
+          path: quality/results
+
+      - name: Resolve quality.py path
+        id: cli
+        run: |
+          if [ -f "$QUALITY_SCRIPT" ]; then
+            echo "script=$QUALITY_SCRIPT" >> "$GITHUB_OUTPUT"
+          else
+            echo "script=tools/quality.py" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Validate security findings (incl. secret-pattern guard)
+        if: always()
+        run: python3 "${{ steps.cli.outputs.script }}" validate "$QUALITY_DIR"
+
+      - name: Generate standalone HTML traceability matrix
+        if: always()
+        run: python3 "${{ steps.cli.outputs.script }}" matrix "$QUALITY_DIR" --out "$MATRIX_PATH"
+
+      - name: Upload security traceability matrix
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-traceability-matrix
+          path: quality/traceability-matrix.html
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Fail if upstream secret/scanner job failed or Critical/High gate breached
+        env:
+          SECRET_RESULT: ${{ needs.secret-scan.result }}
+          SEMGREP_RESULT: ${{ needs.sast-semgrep.result }}
+          TRIVY_RESULT: ${{ needs.sca-and-trivy.result }}
+        run: |
+          python3 "${{ steps.cli.outputs.script }}" gates "$QUALITY_DIR"
+          if [ "$SECRET_RESULT" != "success" ] || [ "$SEMGREP_RESULT" != "success" ] || [ "$TRIVY_RESULT" != "success" ]; then
+            echo "ERROR: upstream scanner job failed (secret=$SECRET_RESULT, semgrep=$SEMGREP_RESULT, trivy=$TRIVY_RESULT)"
+            exit 1
+          fi
+
+  # Optional DAST baseline (ONLY against ephemeral local server or authorized staging URL)
+  # zap-baseline:
+  #   name: DAST Baseline (OWASP ZAP passive — local/authorized staging only)
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - name: Run ZAP baseline against local app
+  #       run: |
+  #         docker run --rm --network host ghcr.io/zaproxy/zaproxy:stable \
+  #           zap-baseline.py -t http://127.0.0.1:3000 -r zap-report.html
