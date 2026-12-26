@@ -1,0 +1,490 @@
+{
+  "tables": {
+    "public.crm_organizations": [
+      {
+        "org_id": "ACME-ORG-001",
+        "parent_org_id": null,
+        "display_name": "Acme Cloud Holdings Inc.",
+        "legal_name": "Acme Cloud Holdings Incorporated",
+        "customer_segment": "ENTERPRISE",
+        "billing_city": "Austin",
+        "billing_country": "United States",
+        "arr_usd": 1250000.00,
+        "is_deleted": false,
+        "updated_at": "2026-12-10T08:00:00Z"
+      },
+      {
+        "org_id": "ACME-ORG-002",
+        "parent_org_id": "ACME-ORG-005",
+        "display_name": null,
+        "legal_name": "Công ty Cổ phần Phần mềm Sao Khuê",
+        "customer_segment": "MID_MARKET",
+        "billing_city": "Ho Chi Minh City",
+        "billing_country": "Vietnam",
+        "arr_usd": 240000.50,
+        "is_deleted": false,
+        "updated_at": "2026-12-10T08:05:00Z"
+      },
+      {
+        "org_id": "ACME-ORG-003",
+        "parent_org_id": "ACME-ORG-001",
+        "display_name": "Münchner Cloud-Abrechnung GmbH",
+        "legal_name": "Münchner Cloud-Abrechnung Gesellschaft mbH",
+        "customer_segment": "ENTERPRISE",
+        "billing_city": "München",
+        "billing_country": "Germany",
+        "arr_usd": 680000.00,
+        "is_deleted": false,
+        "updated_at": "2026-12-10T08:10:00Z"
+      },
+      {
+        "org_id": "ACME-ORG-004",
+        "parent_org_id": "ACME-ORG-005",
+        "display_name": "Tập Đoàn Giải Pháp Số Hà Nội",
+        "legal_name": "Tập Đoàn Giải Pháp Số Hà Nội JSC",
+        "customer_segment": "ENTERPRISE",
+        "billing_city": "Ha Noi",
+        "billing_country": "Vietnam",
+        "arr_usd": 510000.00,
+        "is_deleted": false,
+        "updated_at": "2026-12-10T08:15:00Z"
+      },
+      {
+        "org_id": "ACME-ORG-005",
+        "parent_org_id": null,
+        "display_name": "Asia-Pacific SaaS Group Pte. Ltd.",
+        "legal_name": "Asia-Pacific SaaS Group Private Limited",
+        "customer_segment": "ENTERPRISE",
+        "billing_city": "Singapore",
+        "billing_country": "Singapore",
+        "arr_usd": 1950000.00,
+        "is_deleted": false,
+        "updated_at": "2026-12-10T08:20:00Z"
+      },
+      {
+        "org_id": "ACME-ORG-006",
+        "parent_org_id": "ACME-ORG-003",
+        "display_name": "Nordic FinOps Solutions AB",
+        "legal_name": "Nordic FinOps Solutions Aktiebolag",
+        "customer_segment": "SMB",
+        "billing_city": "Stockholm",
+        "billing_country": "Sweden",
+        "arr_usd": 95000.00,
+        "is_deleted": false,
+        "updated_at": "2026-12-10T08:25:00Z"
+      },
+      {
+        "org_id": "ACME-ORG-007",
+        "parent_org_id": null,
+        "display_name": "Pacific Edge Retail Systems LLC",
+        "legal_name": "Pacific Edge Retail Systems LLC",
+        "customer_segment": "MID_MARKET",
+        "billing_city": "Seattle",
+        "billing_country": "United States",
+        "arr_usd": 310000.00,
+        "is_deleted": false,
+        "updated_at": "2026-12-10T08:30:00Z"
+      },
+      {
+        "org_id": "ACME-ORG-008",
+        "parent_org_id": "ACME-ORG-9999",
+        "display_name": "Orphan Branch Subsidiary Ltd.",
+        "legal_name": "Orphan Branch Subsidiary Limited",
+        "customer_segment": "SMB",
+        "billing_city": "London",
+        "billing_country": "United Kingdom",
+        "arr_usd": 45000.00,
+        "is_deleted": false,
+        "updated_at": "2026-12-10T08:35:00Z"
+      },
+      {
+        "org_id": "ACME-ORG-009",
+        "parent_org_id": null,
+        "display_name": "Sunset Decommissioned Corp.",
+        "legal_name": "Sunset Decommissioned Corporation",
+        "customer_segment": "SMB",
+        "billing_city": "Denver",
+        "billing_country": "United States",
+        "arr_usd": 0.00,
+        "is_deleted": true,
+        "updated_at": "2026-12-10T08:40:00Z"
+      }
+    ],
+    "public.crm_billing_contacts": [
+      {
+        "contact_id": "ACME-CNT-001",
+        "org_id": "ACME-ORG-001",
+        "first_name": "Clara",
+        "last_name": "Bennett",
+        "work_email": "billing.cnt001@acme-demo.invalid",
+        "work_phone": "+1-512-555-0101",
+        "job_title": "VP of Finance",
+        "updated_at": "2026-12-10T09:00:00Z"
+      },
+      {
+        "contact_id": "ACME-CNT-002",
+        "org_id": "ACME-ORG-002",
+        "first_name": "Minh",
+        "last_name": "Nguyễn",
+        "work_email": "billing.cnt002@acme-demo.invalid",
+        "work_phone": "+84-28-555-0102",
+        "job_title": "Chief Accountant",
+        "updated_at": "2026-12-10T09:05:00Z"
+      },
+      {
+        "contact_id": "acme-cnt-002",
+        "org_id": "ACME-ORG-002",
+        "first_name": "Minh",
+        "last_name": "Nguyen Duplicate",
+        "work_email": "billing.dup002@acme-demo.invalid",
+        "work_phone": null,
+        "job_title": "Duplicate Key QA Row",
+        "updated_at": "2026-12-10T09:06:00Z"
+      },
+      {
+        "contact_id": "ACME-CNT-003",
+        "org_id": "ACME-ORG-003",
+        "first_name": "Lukas",
+        "last_name": "Schäfer",
+        "work_email": "billing.cnt003@acme-demo.invalid",
+        "work_phone": null,
+        "job_title": "Head of Procurement",
+        "updated_at": "2026-12-10T09:10:00Z"
+      },
+      {
+        "contact_id": "ACME-CNT-004",
+        "org_id": "ACME-ORG-004",
+        "first_name": "Hương",
+        "last_name": "Trần",
+        "work_email": "billing.cnt004@acme-demo.invalid",
+        "work_phone": "+84-24-555-0104",
+        "job_title": "Finance Director",
+        "updated_at": "2026-12-10T09:15:00Z"
+      },
+      {
+        "contact_id": "ACME-CNT-005",
+        "org_id": "ACME-ORG-005",
+        "first_name": "Mei",
+        "last_name": "Tan",
+        "work_email": "billing.cnt005@acme-demo.invalid",
+        "work_phone": "+65-6555-0105",
+        "job_title": "Regional Controller",
+        "updated_at": "2026-12-10T09:20:00Z"
+      },
+      {
+        "contact_id": "ACME-CNT-006",
+        "org_id": "ACME-ORG-006",
+        "first_name": "Astrid",
+        "last_name": "Lindholm",
+        "work_email": null,
+        "work_phone": "+46-8-555-0106",
+        "job_title": "Billing Operations Lead",
+        "updated_at": "2026-12-10T09:25:00Z"
+      },
+      {
+        "contact_id": "ACME-CNT-007",
+        "org_id": "ACME-ORG-007",
+        "first_name": "Jordan",
+        "last_name": "Patel",
+        "work_email": "billing.cnt007@acme-demo.invalid",
+        "work_phone": "+1-206-555-0107",
+        "job_title": "IT Vendor Manager",
+        "updated_at": "2026-12-10T09:30:00Z"
+      },
+      {
+        "contact_id": "ACME-CNT-008",
+        "org_id": "ACME-ORG-001",
+        "first_name": "Elena",
+        "last_name": "Rostova",
+        "work_email": "billing.cnt008@acme-demo.invalid",
+        "work_phone": "+1-512-555-0108",
+        "job_title": "Accounts Payable Analyst",
+        "updated_at": "2026-12-10T09:35:00Z"
+      },
+      {
+        "contact_id": "ACME-CNT-009",
+        "org_id": "ACME-ORG-005",
+        "first_name": "Arjun",
+        "last_name": "Mehta",
+        "work_email": "billing.cnt009@acme-demo.invalid",
+        "work_phone": "+65-6555-0109",
+        "job_title": "Treasury Lead",
+        "updated_at": "2026-12-10T09:40:00Z"
+      },
+      {
+        "contact_id": "ACME-CNT-010",
+        "org_id": "ACME-ORG-001",
+        "first_name": "MissingLastName",
+        "last_name": "",
+        "work_email": "billing.cnt010@acme-demo.invalid",
+        "work_phone": "+1-512-555-0110",
+        "job_title": "QA Missing Required Field",
+        "updated_at": "2026-12-10T09:45:00Z"
+      },
+      {
+        "contact_id": "ACME-CNT-011",
+        "org_id": "ACME-ORG-003",
+        "first_name": "InvalidEmail",
+        "last_name": "Tester",
+        "work_email": "malformed-billing-email-no-domain",
+        "work_phone": "+49-89-555-0111",
+        "job_title": "QA Invalid Email Format",
+        "updated_at": "2026-12-10T09:50:00Z"
+      }
+    ],
+    "public.crm_subscriptions": [
+      {
+        "subscription_id": "ACME-SUB-001",
+        "org_id": "ACME-ORG-001",
+        "plan_code": "ENT-PLATFORM-ANNUAL",
+        "subscription_name": "Acme Holdings Enterprise Platform FY27",
+        "billing_status": "ACTIVE",
+        "mrr_usd": 104000.00,
+        "renewal_date": "2027-06-30",
+        "updated_at": "2026-12-10T10:00:00Z"
+      },
+      {
+        "subscription_id": "ACME-SUB-002",
+        "org_id": "ACME-ORG-002",
+        "plan_code": "MID-ANALYTICS-PRO",
+        "subscription_name": null,
+        "billing_status": "ACTIVE",
+        "mrr_usd": 20000.00,
+        "renewal_date": "2027-03-31",
+        "updated_at": "2026-12-10T10:05:00Z"
+      },
+      {
+        "subscription_id": "ACME-SUB-003",
+        "org_id": "ACME-ORG-003",
+        "plan_code": "ENT-COMPLIANCE-EU",
+        "subscription_name": "Münchner GmbH EU Governance Suite",
+        "billing_status": "ACTIVE",
+        "mrr_usd": 56500.00,
+        "renewal_date": "2027-09-30",
+        "updated_at": "2026-12-10T10:10:00Z"
+      },
+      {
+        "subscription_id": "ACME-SUB-004",
+        "org_id": "ACME-ORG-004",
+        "plan_code": "ENT-CORE-CLOUD",
+        "subscription_name": "Hà Nội Digital Core Subscription",
+        "billing_status": "TRIAL",
+        "mrr_usd": 42500.00,
+        "renewal_date": "2027-01-31",
+        "updated_at": "2026-12-10T10:15:00Z"
+      },
+      {
+        "subscription_id": "ACME-SUB-005",
+        "org_id": "ACME-ORG-005",
+        "plan_code": "ENT-APAC-UNLIMITED",
+        "subscription_name": "APAC SaaS Group Master Subscription",
+        "billing_status": "ACTIVE",
+        "mrr_usd": 162500.00,
+        "renewal_date": "2027-12-31",
+        "updated_at": "2026-12-10T10:20:00Z"
+      },
+      {
+        "subscription_id": "ACME-SUB-006",
+        "org_id": "ACME-ORG-006",
+        "plan_code": "SMB-FINOPS-STARTER",
+        "subscription_name": "",
+        "billing_status": "PAST_DUE",
+        "mrr_usd": 7900.00,
+        "renewal_date": "2027-02-28",
+        "updated_at": "2026-12-10T10:25:00Z"
+      },
+      {
+        "subscription_id": "ACME-SUB-007",
+        "org_id": "ACME-ORG-007",
+        "plan_code": "MID-RETAIL-CONNECT",
+        "subscription_name": "Pacific Edge Retail Omnichannel",
+        "billing_status": "ACTIVE",
+        "mrr_usd": 25800.00,
+        "renewal_date": "2027-05-31",
+        "updated_at": "2026-12-10T10:30:00Z"
+      },
+      {
+        "subscription_id": "ACME-SUB-008",
+        "org_id": "ACME-ORG-001",
+        "plan_code": "ENT-SANDBOX-ADDON",
+        "subscription_name": "Acme Holdings Dedicated Sandbox Add-On",
+        "billing_status": "ACTIVE",
+        "mrr_usd": 8500.00,
+        "renewal_date": "2027-06-30",
+        "updated_at": "2026-12-10T10:35:00Z"
+      },
+      {
+        "subscription_id": "ACME-SUB-009",
+        "org_id": "ACME-ORG-003",
+        "plan_code": "ENT-AUDIT-ARCHIVE",
+        "subscription_name": "EU Audit Log Retention Pack",
+        "billing_status": "CANCELED",
+        "mrr_usd": 4200.00,
+        "renewal_date": "2026-12-31",
+        "updated_at": "2026-12-10T10:40:00Z"
+      },
+      {
+        "subscription_id": "ACME-SUB-010",
+        "org_id": "ACME-ORG-005",
+        "plan_code": "ENT-AI-COPILOT",
+        "subscription_name": "APAC Billing Intelligence Seat Pack",
+        "billing_status": "TRIAL",
+        "mrr_usd": 19000.00,
+        "renewal_date": "2027-02-15",
+        "updated_at": "2026-12-10T10:45:00Z"
+      },
+      {
+        "subscription_id": "ACME-SUB-011",
+        "org_id": "ACME-ORG-002",
+        "plan_code": "MID-SUPPORT-PREMIER",
+        "subscription_name": "Sao Khuê 24x7 Premier Support",
+        "billing_status": "ACTIVE",
+        "mrr_usd": 3500.00,
+        "renewal_date": "2027-03-31",
+        "updated_at": "2026-12-10T10:50:00Z"
+      },
+      {
+        "subscription_id": "ACME-SUB-012",
+        "org_id": "ACME-ORG-007",
+        "plan_code": "MID-POS-GATEWAY",
+        "subscription_name": "Pacific Edge POS Billing Connector",
+        "billing_status": "PAST_DUE",
+        "mrr_usd": 6400.00,
+        "renewal_date": "2027-04-30",
+        "updated_at": "2026-12-10T10:55:00Z"
+      },
+      {
+        "subscription_id": "ACME-SUB-013",
+        "org_id": "ACME-ORG-004",
+        "plan_code": "ENT-SSO-SHIELD",
+        "subscription_name": "Hà Nội Enterprise SAML Shield",
+        "billing_status": "ACTIVE",
+        "mrr_usd": 5100.00,
+        "renewal_date": "2027-07-31",
+        "updated_at": "2026-12-10T11:00:00Z"
+      },
+      {
+        "subscription_id": "ACME-SUB-014",
+        "org_id": "ACME-ORG-9999",
+        "plan_code": "SMB-ORPHAN-TEST",
+        "subscription_name": "QA Orphan Parent Organization Subscription",
+        "billing_status": "ACTIVE",
+        "mrr_usd": 1200.00,
+        "renewal_date": "2027-03-01",
+        "updated_at": "2026-12-10T11:05:00Z"
+      },
+      {
+        "subscription_id": "ACME-SUB-015",
+        "org_id": "ACME-ORG-001",
+        "plan_code": "ENT-CREDIT-ERROR",
+        "subscription_name": "QA Negative MRR Validation Failure",
+        "billing_status": "ACTIVE",
+        "mrr_usd": -150.00,
+        "renewal_date": "2027-03-01",
+        "updated_at": "2026-12-10T11:10:00Z"
+      }
+    ],
+    "public.crm_support_cases": [
+      {
+        "case_number": "ACME-CASE-001",
+        "org_id": "ACME-ORG-001",
+        "billing_contact_id": "ACME-CNT-001",
+        "subject": "Annual invoice PO reference update for FY27 renewal",
+        "ticket_status": "OPEN",
+        "intake_channel": "EMAIL",
+        "severity_level": "MEDIUM",
+        "updated_at": "2026-12-10T12:00:00Z"
+      },
+      {
+        "case_number": "ACME-CASE-002",
+        "org_id": "ACME-ORG-002",
+        "billing_contact_id": "ACME-CNT-002",
+        "subject": "Yêu cầu xuất hóa đơn VAT điện tử quý 4",
+        "ticket_status": "IN_PROGRESS",
+        "intake_channel": "PORTAL",
+        "severity_level": "HIGH",
+        "updated_at": "2026-12-10T12:05:00Z"
+      },
+      {
+        "case_number": "ACME-CASE-003",
+        "org_id": "ACME-ORG-003",
+        "billing_contact_id": "ACME-CNT-003",
+        "subject": "SEPA direct debit mandate verification",
+        "ticket_status": "RESOLVED",
+        "intake_channel": "EMAIL",
+        "severity_level": "LOW",
+        "updated_at": "2026-12-10T12:10:00Z"
+      },
+      {
+        "case_number": "ACME-CASE-004",
+        "org_id": "ACME-ORG-004",
+        "billing_contact_id": "ACME-CNT-004",
+        "subject": "SSO SAML metadata certificate rotation check",
+        "ticket_status": "IN_PROGRESS",
+        "intake_channel": "PHONE",
+        "severity_level": "CRITICAL",
+        "updated_at": "2026-12-10T12:15:00Z"
+      },
+      {
+        "case_number": "ACME-CASE-005",
+        "org_id": "ACME-ORG-005",
+        "billing_contact_id": "ACME-CNT-005",
+        "subject": "Consolidated multi-subsidiary usage statement question",
+        "ticket_status": "OPEN",
+        "intake_channel": "PORTAL",
+        "severity_level": "MEDIUM",
+        "updated_at": "2026-12-10T12:20:00Z"
+      },
+      {
+        "case_number": "ACME-CASE-006",
+        "org_id": "ACME-ORG-006",
+        "billing_contact_id": null,
+        "subject": "Automated dunning webhook retry notification",
+        "ticket_status": "ESCALATED",
+        "intake_channel": "PORTAL",
+        "severity_level": "HIGH",
+        "updated_at": "2026-12-10T12:25:00Z"
+      },
+      {
+        "case_number": "ACME-CASE-007",
+        "org_id": "ACME-ORG-007",
+        "billing_contact_id": "ACME-CNT-007",
+        "subject": "Sandbox API webhook rate limit increase inquiry",
+        "ticket_status": "RESOLVED",
+        "intake_channel": "PHONE",
+        "severity_level": "LOW",
+        "updated_at": "2026-12-10T12:30:00Z"
+      },
+      {
+        "case_number": "ACME-CASE-008",
+        "org_id": "ACME-ORG-001",
+        "billing_contact_id": "ACME-CNT-008",
+        "subject": "Tax exemption certificate upload confirmation",
+        "ticket_status": "RESOLVED",
+        "intake_channel": "EMAIL",
+        "severity_level": "LOW",
+        "updated_at": "2026-12-10T12:35:00Z"
+      },
+      {
+        "case_number": "ACME-CASE-009",
+        "org_id": "ACME-ORG-005",
+        "billing_contact_id": "ACME-CNT-009",
+        "subject": "QA legacy unmapped status quarantine ticket",
+        "ticket_status": "ARCHIVED_LEGACY",
+        "intake_channel": "EMAIL",
+        "severity_level": "LOW",
+        "updated_at": "2026-12-10T12:40:00Z"
+      },
+      {
+        "case_number": "ACME-CASE-010",
+        "org_id": "ACME-ORG-001",
+        "billing_contact_id": "ACME-CNT-9999",
+        "subject": "QA unresolvable billing contact foreign key ticket",
+        "ticket_status": "OPEN",
+        "intake_channel": "PORTAL",
+        "severity_level": "MEDIUM",
+        "updated_at": "2026-12-10T12:45:00Z"
+      }
+    ]
+  }
+}

@@ -290,6 +290,24 @@
       "depends_on": ["REQ-007", "REQ-009"],
       "inferred": false,
       "tags": ["reliability", "security", "oauth", "sql", "m3"]
+    },
+    {
+      "id": "REQ-017",
+      "title": "Migrate second legacy application (Acme SaaS Billing CRM PostgreSQL) end-to-end via config only with zero new C# mapper classes",
+      "type": "functional",
+      "description": "Acme Legacy SaaS Billing CRM (4 PostgreSQL tables including self-referencing organizations and heuristic Case->Contact FK) migrates end-to-end to Salesforce Account (2-pass self-FK), Contact, Opportunity, and Case using committed declarative artifacts and zero Acme-specific C# code.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "examples/acme-billing-crm/schema.sql, seed-data.json, and approved mapping.yaml", "when": "The full scan -> doc -> validate-mapping -> plan -> run --mock -> reconcile pipeline executes", "then": "Upserts 8 Accounts (with 2-pass self-hierarchy), 9 Contacts, 13 Opportunities, and 8 Cases, isolates 8 DLQ rows with zero PII, and supports idempotent #N/A delta updates" },
+        { "given": "All C# source files under src/", "when": "Audited for domain-specific coupling", "then": "Contains zero Acme Billing CRM entity or mapper identifiers" }
+      ],
+      "owner": "ldo11",
+      "source": "examples/acme-billing-crm/mapping.yaml",
+      "version": 1,
+      "depends_on": ["REQ-008", "REQ-011", "REQ-015"],
+      "inferred": false,
+      "tags": ["generality", "postgres", "acme-billing-crm", "m4"]
     }
   ]
 }

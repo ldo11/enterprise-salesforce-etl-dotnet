@@ -1,0 +1,286 @@
+schemaVersion: "1.0"
+migrationId: acme-billing-crm
+description: "Acme Legacy SaaS Billing CRM (PostgreSQL) to Salesforce Account (2-pass self-FK), Contact, Opportunity, and Case config-only migration."
+source:
+  provider: postgres
+  timezone: UTC
+target:
+  apiVersion: v60.0
+  operation: upsert
+  externalIdField: Legacy_ID__c
+  allowCustomObjects: false
+  duplicateExternalIdPolicy: quarantine_duplicates
+entities:
+  - id: account
+    sourceSchema: public
+    sourceTable: crm_organizations
+    targetObject: Account
+    externalIdField: Legacy_ID__c
+    sourceKeyColumn: org_id
+    watermarkColumn: updated_at
+    loadMode: incremental
+    watermarkOverlapSeconds: 0
+    filter:
+      column: is_deleted
+      op: eq
+      value: "false"
+    dependsOn: []
+    selfReferencePass2Fields:
+      - Parent.Legacy_ID__c
+    fields:
+      - target: Legacy_ID__c
+        source: org_id
+        transform: trim
+        confidence: 1.0
+        rationale: "Maps PostgreSQL crm_organizations.org_id PK to Account.Legacy_ID__c External ID."
+      - target: Name
+        sources:
+          - display_name
+          - legal_name
+        transform: coalesce
+        confidence: 0.97
+        rationale: "Prefers customer-facing display_name when populated and falls back to legal_name."
+      - target: Parent.Legacy_ID__c
+        source: parent_org_id
+        transform: null_if_empty
+        nullableClear: true
+        confidence: 0.95
+        rationale: "Links corporate subsidiary hierarchy via Pass-2 self-lookup Parent.Legacy_ID__c with #N/A clearing."
+      - target: Type
+        source: customer_segment
+        transform: map_values
+        caseInsensitive: true
+        onUnmapped: fail
+        valueMap:
+          ENTERPRISE: "Customer - Direct"
+          MID_MARKET: "Customer - Channel"
+          SMB: Prospect
+        confidence: 0.92
+        rationale: "Maps SaaS customer_segment tier to standard Salesforce Account.Type picklist."
+      - target: BillingCity
+        source: billing_city
+        transform: trim
+        nullableClear: true
+        confidence: 0.99
+        rationale: "Maps billing_city with #N/A null clearing to Account.BillingCity."
+      - target: BillingCountry
+        source: billing_country
+        transform: trim
+        confidence: 0.99
+        rationale: "Maps billing_country directly to Account.BillingCountry."
+      - target: AnnualRevenue
+        source: arr_usd
+        transform: decimal_format
+        args:
+          format: F2
+        confidence: 0.94
+        rationale: "Maps annual recurring revenue arr_usd (NUMERIC 14,2) to Account.AnnualRevenue."
+
+  - id: contact
+    sourceSchema: public
+    sourceTable: crm_billing_contacts
+    targetObject: Contact
+    externalIdField: Legacy_ID__c
+    sourceKeyColumn: contact_id
+    watermarkColumn: updated_at
+    loadMode: incremental
+    watermarkOverlapSeconds: 0
+    parentSortKey: org_id
+    dependsOn:
+      - account
+    selfReferencePass2Fields: []
+    fields:
+      - target: Legacy_ID__c
+        source: contact_id
+        transform: trim
+        confidence: 1.0
+        rationale: "Maps crm_billing_contacts.contact_id PK to Contact.Legacy_ID__c External ID."
+      - target: Account.Legacy_ID__c
+        source: org_id
+        transform: trim
+        confidence: 0.99
+        rationale: "Resolves parent Account via explicit FK org_id -> Account.Legacy_ID__c."
+      - target: FirstName
+        source: first_name
+        transform: trim
+        nullableClear: true
+        pii: true
+        confidence: 1.0
+        rationale: "Maps nullable contact first_name with #N/A null clearing and PII redaction."
+      - target: LastName
+        source: last_name
+        transform: trim
+        nullableClear: false
+        pii: true
+        confidence: 1.0
+        rationale: "Maps required contact last_name with PII redaction."
+      - target: Email
+        source: work_email
+        transform: trim
+        nullableClear: true
+        pii: true
+        confidence: 1.0
+        rationale: "Maps nullable work_email with #N/A null clearing and PII redaction."
+      - target: Phone
+        source: work_phone
+        transform: trim
+        nullableClear: true
+        pii: true
+        confidence: 1.0
+        rationale: "Maps nullable work_phone with #N/A null clearing and PII redaction."
+      - target: Title
+        source: job_title
+        transform: trim
+        nullableClear: true
+        confidence: 0.96
+        rationale: "Maps contact job_title to standard Contact.Title."
+
+  - id: opportunity
+    sourceSchema: public
+    sourceTable: crm_subscriptions
+    targetObject: Opportunity
+    externalIdField: Legacy_ID__c
+    sourceKeyColumn: subscription_id
+    watermarkColumn: updated_at
+    loadMode: incremental
+    watermarkOverlapSeconds: 0
+    parentSortKey: org_id
+    dependsOn:
+      - account
+    selfReferencePass2Fields: []
+    fields:
+      - target: Legacy_ID__c
+        source: subscription_id
+        transform: trim
+        confidence: 1.0
+        rationale: "Maps crm_subscriptions.subscription_id PK to Opportunity.Legacy_ID__c External ID."
+      - target: Account.Legacy_ID__c
+        source: org_id
+        transform: trim
+        confidence: 0.99
+        rationale: "Resolves parent Account via org_id -> Account.Legacy_ID__c."
+      - target: Name
+        sources:
+          - subscription_name
+          - org_id
+          - plan_code
+        transform: template
+        args:
+          pattern: "{org_id} - {plan_code}"
+          primaryColumn: subscription_name
+          requireNonEmptyColumn: plan_code
+        confidence: 0.94
+        rationale: "Uses subscription_name when populated, otherwise synthesizes org_id - plan_code."
+      - target: StageName
+        source: billing_status
+        transform: map_values
+        caseInsensitive: true
+        onUnmapped: fail
+        valueMap:
+          ACTIVE: "Closed Won"
+          CANCELED: "Closed Lost"
+          PAST_DUE: "Negotiation/Review"
+          TRIAL: Qualification
+        confidence: 0.95
+        rationale: "Maps SaaS subscription billing_status to Salesforce Opportunity.StageName."
+      - target: Amount
+        source: mrr_usd
+        transform: decimal_format
+        args:
+          format: F2
+        confidence: 0.95
+        rationale: "Maps subscription mrr_usd to Opportunity.Amount."
+      - target: CloseDate
+        source: renewal_date
+        transform: date_format
+        args:
+          format: yyyy-MM-dd
+        confidence: 0.96
+        rationale: "Maps subscription renewal_date as ISO-8601 date to Opportunity.CloseDate."
+      - target: Description
+        source: plan_code
+        transform: trim
+        confidence: 0.93
+        rationale: "Preserves SaaS plan_code in Opportunity.Description."
+
+  - id: case
+    sourceSchema: public
+    sourceTable: crm_support_cases
+    targetObject: Case
+    externalIdField: Legacy_ID__c
+    sourceKeyColumn: case_number
+    watermarkColumn: updated_at
+    loadMode: incremental
+    watermarkOverlapSeconds: 0
+    parentSortKey: org_id
+    dependsOn:
+      - account
+      - contact
+    selfReferencePass2Fields: []
+    fields:
+      - target: Legacy_ID__c
+        source: case_number
+        transform: trim
+        confidence: 1.0
+        rationale: "Maps crm_support_cases.case_number PK to Case.Legacy_ID__c External ID."
+      - target: Account.Legacy_ID__c
+        source: org_id
+        transform: trim
+        confidence: 0.99
+        rationale: "Resolves parent Account via org_id -> Account.Legacy_ID__c."
+      - target: Contact.Legacy_ID__c
+        source: billing_contact_id
+        transform: null_if_empty
+        nullableClear: true
+        confidence: 0.78
+        rationale: "Resolves optional Contact lookup inferred heuristically (<0.80) from billing_contact_id."
+      - target: Subject
+        source: subject
+        transform: trim
+        confidence: 0.99
+        rationale: "Maps ticket subject to Case.Subject."
+      - target: Status
+        source: ticket_status
+        transform: map_values
+        caseInsensitive: true
+        onUnmapped: quarantine
+        valueMap:
+          ESCALATED: Escalated
+          IN_PROGRESS: Working
+          OPEN: New
+          RESOLVED: Closed
+        confidence: 0.94
+        rationale: "Maps ticket_status to Case.Status and quarantines legacy unmapped statuses to DLQ."
+      - target: Origin
+        source: intake_channel
+        transform: map_values
+        caseInsensitive: true
+        onUnmapped: default
+        args:
+          defaultValue: Web
+        valueMap:
+          EMAIL: Email
+          PHONE: Phone
+          PORTAL: Web
+        confidence: 0.95
+        rationale: "Maps support intake_channel to Case.Origin with Web default fallback."
+      - target: Priority
+        source: severity_level
+        transform: map_values
+        caseInsensitive: true
+        onUnmapped: default
+        args:
+          defaultValue: Medium
+        valueMap:
+          CRITICAL: High
+          HIGH: High
+          LOW: Low
+          MEDIUM: Medium
+        confidence: 0.95
+        rationale: "Maps ticket severity_level to standard Case.Priority."
+
+approval:
+  status: approved
+  approvedBy: "ldo11 (Acme Billing CRM Reference)"
+  approvedAtUtc: "2026-12-25T19:00:00Z"
+  specSha256: 3e89295f568b7345779c9a278611e413fd348516d49fa218cec5a3c888c65f2a
