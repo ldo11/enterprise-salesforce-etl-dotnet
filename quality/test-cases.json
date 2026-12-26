@@ -546,6 +546,48 @@
       "automation_ref": "M4AcmeBillingCrmEndToEndTests.ProductionSourceTree_ContainsZeroAcmeBillingCrmSpecificCSharpEntityOrMapperCode",
       "steps": ["Scan all C# source files under src/ for Acme table and domain identifiers"],
       "expected_result": "Zero matches in src/, proving 100% declarative config-only migration generality"
+    },
+    {
+      "id": "TC-040",
+      "title": "Audit Guidewire post-migration count reconciliation, 3,988 manifest IDs, parent-child lookup integrity, picklists, and #N/A null clears",
+      "req_ids": ["REQ-015", "REQ-018"],
+      "req_versions": { "REQ-015": 1, "REQ-018": 1 },
+      "level": "acceptance",
+      "test_type": "functional",
+      "technique": "use-case",
+      "risk_priority": "P0",
+      "automation_status": "automated",
+      "automation_ref": "M5PostMigrationVerificationTests.PostMigrationAuditor_VerifiesGuidewireReconciliationReferentialIntegrityPicklistFidelityAndManifestParity",
+      "steps": ["Execute Guidewire config-driven migration", "Audit all 3,988 manifest records in Salesforce target store for lookup integrity, picklist values, dates, decimals, and #N/A clears"],
+      "expected_result": "100% count reconciliation, zero dangling Account lookups across 1,192 Contacts and 2,496 Opportunities, and 100+ verified #N/A null clears"
+    },
+    {
+      "id": "TC-041",
+      "title": "Audit Acme Billing CRM post-migration 4-object integrity, self-referencing Account hierarchy, Case lookups, and idempotency",
+      "req_ids": ["REQ-017", "REQ-018"],
+      "req_versions": { "REQ-017": 1, "REQ-018": 1 },
+      "level": "acceptance",
+      "test_type": "functional",
+      "technique": "use-case",
+      "risk_priority": "P0",
+      "automation_status": "automated",
+      "automation_ref": "M5PostMigrationVerificationTests.PostMigrationAuditor_VerifiesAcmeBillingCrmHierarchyFourObjectIntegrityUnicodeAndIdempotency",
+      "steps": ["Execute Acme Billing CRM 5-step migration", "Verify Account self-FK tree, Case Account/Contact lookups, picklists, and idempotent rerun"],
+      "expected_result": "All 38 created records across Account, Contact, Opportunity, and Case satisfy referential and picklist integrity and remain unchanged on rerun"
+    },
+    {
+      "id": "TC-042",
+      "title": "Verify SEC-001/SEC-002 credential & URL remediation and bilingual honest-limitations documentation hygiene",
+      "req_ids": ["REQ-014", "REQ-018"],
+      "req_versions": { "REQ-014": 1, "REQ-018": 1 },
+      "level": "system",
+      "test_type": "security",
+      "technique": "error-guessing",
+      "risk_priority": "P1",
+      "automation_status": "automated",
+      "automation_ref": "M5PostMigrationVerificationTests.RepositorySecurityAndDocumentationHygiene_ContainsZeroPersonalOrgUrlsOrInlineDbPasswords",
+      "steps": ["Inspect README.md, README.vi.md, fulfillment-report.md, appsettings.json, and docker-compose.yml"],
+      "expected_result": "Zero personal Salesforce URLs or inline DB passwords remain; bilingual honest limitations and approval-gate docs are present"
     }
   ]
 }

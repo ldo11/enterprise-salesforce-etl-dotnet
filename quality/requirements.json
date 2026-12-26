@@ -308,6 +308,24 @@
       "depends_on": ["REQ-008", "REQ-011", "REQ-015"],
       "inferred": false,
       "tags": ["generality", "postgres", "acme-billing-crm", "m4"]
+    },
+    {
+      "id": "REQ-018",
+      "title": "Verify post-migration Salesforce count reconciliation, referential integrity, #N/A null clearing, picklist fidelity, and documentation hygiene",
+      "type": "functional",
+      "description": "Automated post-migration QA audits verify exact count reconciliation, parent-child and self-referencing lookup integrity, picklist/date/decimal fidelity, #N/A null clearing, sf__Id manifest parity, idempotency, and zero-secret bilingual documentation across both Guidewire and Acme Billing CRM.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "Completed Guidewire and Acme Billing CRM migration runs", "when": "Post-migration verification tests inspect Salesforce target state and manifests", "then": "Every entity reconciles (Extracted == Inserted + Updated + Failed), all lookups resolve without orphans, picklist values and #N/A clears match specification, and reruns are idempotent" },
+        { "given": "Committed repository configs and bilingual README.md / README.vi.md", "when": "Security and documentation hygiene checks execute", "then": "Zero inline DB passwords or personal org URLs exist and honest limitations are documented in both languages" }
+      ],
+      "owner": "ldo11",
+      "source": "tests/Etl.Tests/Migration/M5PostMigrationVerificationTests.cs",
+      "version": 1,
+      "depends_on": ["REQ-014", "REQ-015", "REQ-017"],
+      "inferred": false,
+      "tags": ["post-migration-qa", "reconciliation", "integrity", "docs", "m5"]
     }
   ]
 }
