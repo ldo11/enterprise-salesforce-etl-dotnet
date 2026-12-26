@@ -96,7 +96,8 @@ public sealed class SqlServerSchemaIntrospector : ISchemaIntrospector
 
         var builder = new SqlConnectionStringBuilder(connectionString)
         {
-            ApplicationIntent = ApplicationIntent.ReadOnly
+            ApplicationIntent = ApplicationIntent.ReadOnly,
+            Encrypt = SqlConnectionEncryptOption.Mandatory
         };
 
         return builder.ConnectionString;

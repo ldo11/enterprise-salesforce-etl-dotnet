@@ -261,8 +261,9 @@ public sealed class M1ScannerAndDbDocTests
     public void IntrospectorReadOnlyGuardsAndAggregateQueries_EnforceReadOnlyAndRejectSqlInjectionIdentifiers()
     {
         string sqlServerReadOnly = SqlServerSchemaIntrospector.BuildReadOnlyConnectionString(
-            "Server=localhost,1433;Database=LegacyErp;Integrated Security=True;TrustServerCertificate=True;");
+            "Server=localhost,1433;Database=LegacyErp;Integrated Security=True;Encrypt=True;TrustServerCertificate=True;");
         Assert.Contains("Application Intent=ReadOnly", sqlServerReadOnly, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Encrypt=True", sqlServerReadOnly, StringComparison.OrdinalIgnoreCase);
 
         string postgresReadOnly = PostgresSchemaIntrospector.BuildReadOnlyConnectionString(
             "Host=localhost;Port=5432;Database=legacy_crm;Username=ro_scanner;");

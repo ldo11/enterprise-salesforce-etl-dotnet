@@ -271,6 +271,13 @@ public sealed class CodebaseSchemaScanner
 
             int headerWindowStart = Math.Max(0, match.Index - 320);
             string precedingHeader = content[headerWindowStart..match.Index];
+            int prevBoundary = Math.Max(
+                precedingHeader.LastIndexOf('}'),
+                precedingHeader.LastIndexOf(';'));
+            if (prevBoundary >= 0 && prevBoundary + 1 < precedingHeader.Length)
+            {
+                precedingHeader = precedingHeader[(prevBoundary + 1)..];
+            }
 
             string? resolvedSchema = null;
             string? resolvedTable = null;
