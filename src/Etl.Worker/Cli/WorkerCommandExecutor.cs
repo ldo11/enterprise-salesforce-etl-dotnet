@@ -2,6 +2,7 @@ using System.Text;
 using GuidewireSalesforceEtl.Core.Abstractions;
 using GuidewireSalesforceEtl.Core.Configuration;
 using GuidewireSalesforceEtl.Core.Migration.Inventory;
+using GuidewireSalesforceEtl.Core.Migration.Mapping;
 using GuidewireSalesforceEtl.Core.Migration.Security;
 using GuidewireSalesforceEtl.Core.Models;
 using GuidewireSalesforceEtl.Core.Orchestration;
@@ -54,6 +55,8 @@ public static class WorkerCommandExecutor
             {
                 CliSubcommand.Scan => await ExecuteScanAsync(cli.ScanOptions!, stdout, cancellationToken).ConfigureAwait(false),
                 CliSubcommand.Doc => await ExecuteDocAsync(cli.DocOptions!, stdout, cancellationToken).ConfigureAwait(false),
+                CliSubcommand.ValidateMapping => await ExecuteValidateMappingAsync(cli.ValidateMappingOptions!, stdout, stderr, cancellationToken).ConfigureAwait(false),
+                CliSubcommand.ApproveMapping => await ExecuteApproveMappingAsync(cli.ApproveMappingOptions!, stdout, cancellationToken).ConfigureAwait(false),
                 _ => await ExecuteLegacyGuidewireAsync(args, cli, stdout, cancellationToken).ConfigureAwait(false)
             };
         }
@@ -124,6 +127,90 @@ public static class WorkerCommandExecutor
 
         await stdout.WriteLineAsync(
             $"Rendered database schema documentation ({inventory.Tables.Count} table(s)) -> {fullOutPath}")
+            .ConfigureAwait(false);
+        return 0;
+    }
+
+    private static async Task<int> ExecuteValidateMappingAsync(
+        ValidateMappingCliOptions options,
+        TextWriter stdout,
+        TextWriter stderr,
+        CancellationToken cancellationToken)
+    {
+        string fullInventoryPath = Path.GetFullPath(options.InventoryPath);
+        if (!File.Exists(fullInventoryPath))
+        {
+            throw new FileNotFoundException($"Inventory file not found: '{fullInventoryPath}'.", fullInventoryPath);
+        }
+
+        string fullMappingPath = Path.GetFullPath(options.MappingPath);
+        if (!File.Exists(fullMappingPath))
+        {
+            throw new FileNotFoundException($"Mapping file not found: '{fullMappingPath}'.", fullMappingPath);
+        }
+
+        string rawInventory = await File.ReadAllTextAsync(fullInventoryPath, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+        string rawYaml = await File.ReadAllTextAsync(fullMappingPath, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+
+        SchemaInventory inventory = SchemaInventorySerializer.Deserialize(rawInventory);
+        MigrationMappingSpec spec = MappingYamlSerializer.Deserialize(rawYaml);
+
+        MappingValidationResult result = MappingValidator.Validate(spec, inventory, requireApproval: options.RequireApproved);
+
+        foreach (string warning in result.Warnings)
+        {
+            await stdout.WriteLineAsync($"[WARN] {warning}").ConfigureAwait(false);
+        }
+
+        if (!result.IsValid)
+        {
+            foreach (string error in result.Errors)
+            {
+                await stderr.WriteLineAsync($"[ERROR] {error}").ConfigureAwait(false);
+            }
+
+            return 1;
+        }
+
+        if (!string.IsNullOrWhiteSpace(options.MetadataPlanOutputPath))
+        {
+            string fullPlanPath = Path.GetFullPath(options.MetadataPlanOutputPath);
+            string planMarkdown = SalesforceMetadataPlanGenerator.GenerateMarkdown(spec, inventory, result);
+            EnsureParentDirectory(fullPlanPath);
+            await File.WriteAllTextAsync(fullPlanPath, planMarkdown, Utf8NoBom, cancellationToken).ConfigureAwait(false);
+            await stdout.WriteLineAsync($"Generated Salesforce metadata plan -> {fullPlanPath}").ConfigureAwait(false);
+        }
+
+        string orderSummary = string.Join(
+            " -> ",
+            result.ExecutionPlan.Select(s => $"{s.TargetObject}(pass {s.PassNumber})"));
+        await stdout.WriteLineAsync(
+            $"Mapping '{spec.MigrationId}' is valid ({result.ExecutionPlan.Count} execution step(s): {orderSummary}; warnings={result.Warnings.Count}).")
+            .ConfigureAwait(false);
+
+        return 0;
+    }
+
+    private static async Task<int> ExecuteApproveMappingAsync(
+        ApproveMappingCliOptions options,
+        TextWriter stdout,
+        CancellationToken cancellationToken)
+    {
+        string fullMappingPath = Path.GetFullPath(options.MappingPath);
+        if (!File.Exists(fullMappingPath))
+        {
+            throw new FileNotFoundException($"Mapping file not found: '{fullMappingPath}'.", fullMappingPath);
+        }
+
+        string rawYaml = await File.ReadAllTextAsync(fullMappingPath, Encoding.UTF8, cancellationToken).ConfigureAwait(false);
+        MigrationMappingSpec spec = MappingYamlSerializer.Deserialize(rawYaml);
+
+        MappingApprovalGate.ApproveInPlace(spec, options.Approver);
+        string updatedYaml = MappingYamlSerializer.Serialize(spec);
+        await File.WriteAllTextAsync(fullMappingPath, updatedYaml, Utf8NoBom, cancellationToken).ConfigureAwait(false);
+
+        await stdout.WriteLineAsync(
+            $"Approved mapping '{spec.MigrationId}' by '{spec.Approval.ApprovedBy}' [specSha256={spec.Approval.SpecSha256}].")
             .ConfigureAwait(false);
         return 0;
     }

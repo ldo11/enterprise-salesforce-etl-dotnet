@@ -1,0 +1,183 @@
+schemaVersion: "1.0"
+migrationId: guidewire-pc-ods
+description: "Guidewire PolicyCenter Commercial P&C ODS to Salesforce Account, Contact, and Opportunity Bulk API 2.0 Upsert specification."
+source:
+  provider: sqlserver
+  timezone: UTC
+target:
+  apiVersion: v60.0
+  operation: upsert
+  externalIdField: Legacy_ID__c
+  allowCustomObjects: false
+  duplicateExternalIdPolicy: fail
+entities:
+  - id: account
+    sourceSchema: dbo
+    sourceTable: gw_pc_producercode
+    targetObject: Account
+    externalIdField: Legacy_ID__c
+    sourceKeyColumn: ProducerCode
+    watermarkColumn: LastModifiedUtc
+    loadMode: incremental
+    watermarkOverlapSeconds: 0
+    dependsOn: []
+    selfReferencePass2Fields: []
+    fields:
+      - target: Legacy_ID__c
+        source: ProducerCode
+        transform: trim
+        confidence: 1.0
+        rationale: "Maps Guidewire ProducerCode PK to Salesforce Account.Legacy_ID__c External ID."
+      - target: Name
+        source: AgencyName
+        transform: trim
+        confidence: 1.0
+        rationale: "Maps commercial brokerage AgencyName directly to required Account.Name."
+      - target: Type
+        transform: constant
+        args:
+          value: Broker
+        confidence: 1.0
+        rationale: "All Guidewire PolicyCenter distribution agencies classify as Account.Type = Broker."
+      - target: BillingState
+        source: StateCode
+        transform: trim
+        confidence: 0.98
+        rationale: "Maps agency 2-letter US StateCode to Account.BillingState."
+      - target: AnnualRevenue
+        source: WrittenPremiumYtd
+        transform: decimal_format
+        args:
+          format: F2
+        confidence: 0.95
+        rationale: "Maps YTD written premium (DECIMAL 18,2) formatted with invariant F2 precision to Account.AnnualRevenue."
+
+  - id: contact
+    sourceSchema: dbo
+    sourceTable: gw_pc_producer_contact
+    targetObject: Contact
+    externalIdField: Legacy_ID__c
+    sourceKeyColumn: ContactPublicId
+    watermarkColumn: LastModifiedUtc
+    loadMode: incremental
+    watermarkOverlapSeconds: 0
+    parentSortKey: ParentProducerCode
+    dependsOn:
+      - account
+    selfReferencePass2Fields: []
+    fields:
+      - target: Legacy_ID__c
+        source: ContactPublicId
+        transform: trim
+        confidence: 1.0
+        rationale: "Maps Guidewire ContactPublicId PK to Contact.Legacy_ID__c External ID."
+      - target: Account.Legacy_ID__c
+        source: ParentProducerCode
+        transform: trim
+        confidence: 0.96
+        rationale: "Resolves parent Account relationship via ParentProducerCode -> Account.Legacy_ID__c."
+      - target: FirstName
+        source: FirstName
+        transform: trim
+        nullableClear: true
+        pii: true
+        confidence: 1.0
+        rationale: "Maps nullable producer FirstName with #N/A null clearing and PII redaction."
+      - target: LastName
+        source: LastName
+        transform: trim
+        nullableClear: false
+        pii: true
+        confidence: 1.0
+        rationale: "Maps required producer LastName with PII redaction."
+      - target: Email
+        source: Email
+        transform: trim
+        nullableClear: true
+        pii: true
+        confidence: 1.0
+        rationale: "Maps nullable producer Email with #N/A null clearing for delta erasure and PII redaction."
+      - target: Phone
+        source: Phone
+        transform: trim
+        nullableClear: true
+        pii: true
+        confidence: 1.0
+        rationale: "Maps nullable producer Phone with #N/A null clearing and PII redaction."
+
+  - id: opportunity
+    sourceSchema: dbo
+    sourceTable: gw_pc_job_submission
+    targetObject: Opportunity
+    externalIdField: Legacy_ID__c
+    sourceKeyColumn: JobNumber
+    watermarkColumn: LastModifiedUtc
+    loadMode: incremental
+    watermarkOverlapSeconds: 0
+    parentSortKey: ProducerCode
+    dependsOn:
+      - account
+    selfReferencePass2Fields: []
+    fields:
+      - target: Legacy_ID__c
+        source: JobNumber
+        transform: trim
+        confidence: 1.0
+        rationale: "Maps PolicyCenter JobNumber PK to Opportunity.Legacy_ID__c External ID."
+      - target: Account.Legacy_ID__c
+        source: ProducerCode
+        transform: trim
+        confidence: 0.97
+        rationale: "Resolves parent brokerage Account via ProducerCode -> Account.Legacy_ID__c."
+      - target: Name
+        sources:
+          - SubmissionTitle
+          - InsuredName
+          - LineOfBusiness
+        transform: template
+        args:
+          pattern: "{InsuredName} - {LineOfBusiness}"
+          primaryColumn: SubmissionTitle
+          requireNonEmptyColumn: InsuredName
+        confidence: 0.95
+        rationale: "Uses trimmed SubmissionTitle when present, otherwise synthesizes InsuredName - LineOfBusiness."
+      - target: StageName
+        source: JobStatus
+        transform: map_values
+        caseInsensitive: true
+        onUnmapped: fail
+        valueMap:
+          DRAFT: Qualification
+          UNDERWRITING: Qualification
+          QUOTED: "Proposal/Price Quote"
+          BOUND: "Closed Won"
+          ISSUED: "Closed Won"
+          DECLINED: "Closed Lost"
+          WITHDRAWN: "Closed Lost"
+        confidence: 0.96
+        rationale: "Translates all 7 commercial PolicyCenter JobStatus values to Salesforce StageName and fails on unknown status."
+      - target: Amount
+        source: QuotedPremiumAmt
+        transform: decimal_format
+        args:
+          format: F2
+        confidence: 0.98
+        rationale: "Maps QuotedPremiumAmt formatted with invariant F2 precision to Opportunity.Amount."
+      - target: CloseDate
+        source: EffectiveDate
+        transform: date_format
+        args:
+          format: yyyy-MM-dd
+        confidence: 0.95
+        rationale: "Maps policy EffectiveDate formatted as ISO-8601 date (yyyy-MM-dd) to Opportunity.CloseDate."
+      - target: Description
+        source: LineOfBusiness
+        transform: trim
+        confidence: 0.94
+        rationale: "Maps commercial LineOfBusiness to Opportunity.Description."
+
+approval:
+  status: approved
+  approvedBy: "ldo11 (Guidewire Reference Parity)"
+  approvedAtUtc: "2026-12-25T18:00:00Z"
+  specSha256: f06f50940cd1d9b666b3c1e0e57a8b67201818b21537b8233014f5579654e802
