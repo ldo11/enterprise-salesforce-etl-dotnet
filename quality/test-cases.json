@@ -504,6 +504,48 @@
       "automation_ref": "M3ConfigDrivenEngineAndSecurityTests.PlanRunAndReconcileCliSubcommands_ExecuteEndToEndWithFileStateStoreAndZeroBaselineSecrets",
       "steps": ["Verify appsettings.json and docker-compose.yml have zero hardcoded passwords/dev-org URLs", "Run scan, plan, run --mock, and reconcile CLI subcommands"],
       "expected_result": "All CLI subcommands exit 0, emit zero-PII dq-report.json, reconciliation-report.md, and formula-safe DLQ CSV"
+    },
+    {
+      "id": "TC-037",
+      "title": "Execute Acme Billing CRM 4-object migration (2-pass self-FK Account, Contact, Opportunity, Case), 8 zero-PII DLQ rows, and #N/A delta",
+      "req_ids": ["REQ-017"],
+      "req_versions": { "REQ-017": 1 },
+      "level": "system",
+      "test_type": "functional",
+      "technique": "use-case",
+      "risk_priority": "P0",
+      "automation_status": "automated",
+      "automation_ref": "M4AcmeBillingCrmEndToEndTests.AcmeBillingCrm_MigratesFourObjectsWithTwoPassSelfHierarchyIdempotentDeltaAndZeroPiiViaConfigOnly",
+      "steps": ["Load examples/acme-billing-crm/mapping.yaml and seed-data.json", "Execute 5-step sync across Account Pass 1/2, Contact, Opportunity, and Case", "Verify no-op rerun and #N/A Phone delta clear"],
+      "expected_result": "38 unique Salesforce records created across 4 objects, 7 Pass-2 self-FK links updated, 8 zero-PII DLQ rows isolated, 45 manifest entries recorded, and delta clear idempotent"
+    },
+    {
+      "id": "TC-038",
+      "title": "Verify Acme Billing CRM committed reference artifacts match deterministic CLI scan/doc/validate/plan/run/reconcile outputs",
+      "req_ids": ["REQ-010", "REQ-013", "REQ-017"],
+      "req_versions": { "REQ-010": 1, "REQ-013": 1, "REQ-017": 1 },
+      "level": "system",
+      "test_type": "contract",
+      "technique": "use-case",
+      "risk_priority": "P0",
+      "automation_status": "automated",
+      "automation_ref": "M4AcmeBillingCrmEndToEndTests.AcmeBillingCrmCliPipeline_MatchesCommittedReferenceArtifactsEndToEnd",
+      "steps": ["Run scan, doc, validate-mapping, plan, run --mock, and reconcile CLI subcommands on examples/acme-billing-crm/"],
+      "expected_result": "CLI outputs match committed inventory.json, db-schema-doc.md, and salesforce-metadata-plan.md and reconcile cleanly"
+    },
+    {
+      "id": "TC-039",
+      "title": "Verify src/ production codebase contains zero Acme Billing CRM entity or mapper classes",
+      "req_ids": ["REQ-017"],
+      "req_versions": { "REQ-017": 1 },
+      "level": "unit",
+      "test_type": "contract",
+      "technique": "error-guessing",
+      "risk_priority": "P0",
+      "automation_status": "automated",
+      "automation_ref": "M4AcmeBillingCrmEndToEndTests.ProductionSourceTree_ContainsZeroAcmeBillingCrmSpecificCSharpEntityOrMapperCode",
+      "steps": ["Scan all C# source files under src/ for Acme table and domain identifiers"],
+      "expected_result": "Zero matches in src/, proving 100% declarative config-only migration generality"
     }
   ]
 }

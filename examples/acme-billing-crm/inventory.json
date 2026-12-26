@@ -1,0 +1,373 @@
+{
+  "schemaVersion": "1.0",
+  "scannedAtUtc": "2026-12-25T18:30:00+00:00",
+  "sourceKind": "ddl",
+  "tables": [
+    {
+      "schema": "public",
+      "name": "crm_billing_contacts",
+      "origin": "ddl",
+      "columns": [
+        {
+          "name": "contact_id",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": false,
+          "isPrimaryKey": true
+        },
+        {
+          "name": "org_id",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "first_name",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": true,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "last_name",
+          "dataType": "VARCHAR",
+          "maxLength": 80,
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "work_email",
+          "dataType": "VARCHAR",
+          "maxLength": 80,
+          "nullable": true,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "work_phone",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": true,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "job_title",
+          "dataType": "VARCHAR",
+          "maxLength": 120,
+          "nullable": true,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "updated_at",
+          "dataType": "TIMESTAMPTZ",
+          "nullable": false,
+          "isPrimaryKey": false
+        }
+      ],
+      "foreignKeys": [
+        {
+          "column": "org_id",
+          "refSchema": "public",
+          "refTable": "crm_organizations",
+          "refColumn": "org_id",
+          "constraintName": "fk_billing_contacts_org",
+          "source": "db_constraint",
+          "confidence": 1.0
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_crm_billing_contacts_org_updated",
+          "isUnique": false,
+          "keyColumns": [
+            "updated_at",
+            "org_id",
+            "contact_id"
+          ],
+          "includedColumns": []
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "schema": "public",
+      "name": "crm_organizations",
+      "origin": "ddl",
+      "columns": [
+        {
+          "name": "org_id",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": false,
+          "isPrimaryKey": true
+        },
+        {
+          "name": "parent_org_id",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": true,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "display_name",
+          "dataType": "VARCHAR",
+          "maxLength": 255,
+          "nullable": true,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "legal_name",
+          "dataType": "VARCHAR",
+          "maxLength": 255,
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "customer_segment",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "billing_city",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": true,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "billing_country",
+          "dataType": "VARCHAR",
+          "maxLength": 80,
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "arr_usd",
+          "dataType": "NUMERIC",
+          "numericPrecision": 14,
+          "numericScale": 2,
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "is_deleted",
+          "dataType": "BOOLEAN",
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "updated_at",
+          "dataType": "TIMESTAMPTZ",
+          "nullable": false,
+          "isPrimaryKey": false
+        }
+      ],
+      "foreignKeys": [
+        {
+          "column": "parent_org_id",
+          "refSchema": "public",
+          "refTable": "crm_organizations",
+          "refColumn": "org_id",
+          "source": "db_constraint",
+          "confidence": 1.0
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_crm_organizations_updated_at",
+          "isUnique": false,
+          "keyColumns": [
+            "updated_at",
+            "org_id"
+          ],
+          "includedColumns": []
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "schema": "public",
+      "name": "crm_subscriptions",
+      "origin": "ddl",
+      "columns": [
+        {
+          "name": "subscription_id",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": false,
+          "isPrimaryKey": true
+        },
+        {
+          "name": "org_id",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "plan_code",
+          "dataType": "VARCHAR",
+          "maxLength": 80,
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "subscription_name",
+          "dataType": "VARCHAR",
+          "maxLength": 120,
+          "nullable": true,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "billing_status",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "mrr_usd",
+          "dataType": "NUMERIC",
+          "numericPrecision": 14,
+          "numericScale": 2,
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "renewal_date",
+          "dataType": "DATE",
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "updated_at",
+          "dataType": "TIMESTAMPTZ",
+          "nullable": false,
+          "isPrimaryKey": false
+        }
+      ],
+      "foreignKeys": [
+        {
+          "column": "org_id",
+          "refSchema": "public",
+          "refTable": "crm_organizations",
+          "refColumn": "org_id",
+          "constraintName": "fk_subscriptions_org",
+          "source": "db_constraint",
+          "confidence": 1.0
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_crm_subscriptions_org_updated",
+          "isUnique": false,
+          "keyColumns": [
+            "updated_at",
+            "org_id",
+            "subscription_id"
+          ],
+          "includedColumns": []
+        }
+      ],
+      "warnings": []
+    },
+    {
+      "schema": "public",
+      "name": "crm_support_cases",
+      "origin": "ddl",
+      "columns": [
+        {
+          "name": "case_number",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": false,
+          "isPrimaryKey": true
+        },
+        {
+          "name": "org_id",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "billing_contact_id",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": true,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "subject",
+          "dataType": "VARCHAR",
+          "maxLength": 255,
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "ticket_status",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "intake_channel",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "severity_level",
+          "dataType": "VARCHAR",
+          "maxLength": 40,
+          "nullable": false,
+          "isPrimaryKey": false
+        },
+        {
+          "name": "updated_at",
+          "dataType": "TIMESTAMPTZ",
+          "nullable": false,
+          "isPrimaryKey": false
+        }
+      ],
+      "foreignKeys": [
+        {
+          "column": "org_id",
+          "refSchema": "public",
+          "refTable": "crm_organizations",
+          "refColumn": "org_id",
+          "constraintName": "fk_support_cases_org",
+          "source": "db_constraint",
+          "confidence": 1.0
+        },
+        {
+          "column": "billing_contact_id",
+          "refSchema": "public",
+          "refTable": "crm_billing_contacts",
+          "refColumn": "contact_id",
+          "source": "heuristic",
+          "confidence": 0.74
+        }
+      ],
+      "indexes": [
+        {
+          "name": "ix_crm_support_cases_org_contact",
+          "isUnique": false,
+          "keyColumns": [
+            "updated_at",
+            "org_id",
+            "billing_contact_id"
+          ],
+          "includedColumns": []
+        }
+      ],
+      "warnings": []
+    }
+  ],
+  "discoveredConfigKeys": [],
+  "warnings": []
+}
