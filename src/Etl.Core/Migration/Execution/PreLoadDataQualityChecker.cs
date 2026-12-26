@@ -393,7 +393,7 @@ public static class PreLoadDataQualityChecker
                 }
 
                 // DQ-06: Invalid Email syntax (never echo raw email!)
-                if ((std?.Kind == SalesforceFieldKind.Email || targetHeader.EndsWith("Email", StringComparison.OrdinalIgnoreCase)) &&
+                if ((std?.Kind == SalesforceFieldKind.Email || targetHeader.Contains("Email", StringComparison.OrdinalIgnoreCase)) &&
                     !string.IsNullOrEmpty(mappedVal) &&
                     !BasicEmailSyntaxRegex.IsMatch(mappedVal))
                 {

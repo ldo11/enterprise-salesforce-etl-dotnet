@@ -419,8 +419,9 @@ public sealed class ConfigDrivenSyncOrchestrator
                         $"Duplicate case-insensitive External ID detected on '{entity.TargetObject}' (policy=fail).");
                 }
 
+                // Note: do NOT add rawKey to failedKeys here because the first occurrence of rawKey
+                // succeeded in Pass 1 and still requires its Pass 2 self-reference update.
                 string safeId = PiiRedactor.SanitizeErrorMessage(rawKey, 64);
-                failedKeys.Add(rawKey);
                 preUploadDlq.Add(new DeadLetterRecord(
                     JobRunId: jobRunId,
                     EntityName: metricsEntityName,
