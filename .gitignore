@@ -55,3 +55,8 @@ Thumbs.db
 __pycache__/
 *.py[cod]
 
+## Migration Working Directories & Ephemeral Test Results
+migration-work/
+.migration-state/
+quality/results/
+
