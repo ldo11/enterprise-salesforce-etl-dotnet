@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using GuidewireSalesforceEtl.Core.Abstractions;
 using GuidewireSalesforceEtl.Core.Configuration;
 using GuidewireSalesforceEtl.Core.Csv;
+using GuidewireSalesforceEtl.Core.Migration.Security;
 using GuidewireSalesforceEtl.Core.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -13,12 +14,11 @@ using Microsoft.Extensions.Options;
 namespace GuidewireSalesforceEtl.Infrastructure.Salesforce;
 
 /// <summary>
-/// Production Salesforce Bulk API 2.0 Ingest client implementing the full 5-step upsert lifecycle:
-///   1. POST /jobs/ingest (Open upsert job with lineEnding = LF)
-///   2. PUT  /jobs/ingest/{id}/batches (Stream UTF-8 CSV payload)
-///   3. PATCH /jobs/ingest/{id} (State -> UploadComplete)
-///   4. GET  /jobs/ingest/{id} (Async status polling until JobComplete)
-///   5. GET  successfulResults, failedResults, and unprocessedRecords
+/// Salesforce Bulk API 2.0 Ingest client implementing the full 5-step upsert lifecycle with:
+///   - Reactive HTTP 401 token invalidation &amp; single-retry refresh (R-05)
+///   - <c>Sforce-Limit-Info</c> daily API quota logging (R-05)
+///   - Streaming <c>O(1)</c>-payload <c>successfulResults</c> parsing + manifest capture (R-14)
+///   - Sanitized HTTP/CSV error messages via <see cref="PiiRedactor"/> (R-02)
 /// </summary>
 public sealed class SalesforceBulkApiClient : ISalesforceBulkClient
 {
@@ -53,35 +53,36 @@ public sealed class SalesforceBulkApiClient : ISalesforceBulkClient
         string baseIngestUrl = $"{auth.InstanceUrl}/services/data/{_options.ApiVersion}/jobs/ingest";
 
         // Step 1: Create Bulk API 2.0 Upsert Job
-        string jobId = await CreateUpsertJobAsync(baseIngestUrl, auth.AccessToken, objectName, externalIdFieldName, cancellationToken)
+        (string jobId, auth) = await CreateUpsertJobAsync(baseIngestUrl, auth, objectName, externalIdFieldName, cancellationToken)
             .ConfigureAwait(false);
 
-        string jobUrl = $"{baseIngestUrl}/{jobId}";
+        string jobUrl = $"{auth.InstanceUrl}/services/data/{_options.ApiVersion}/jobs/ingest/{jobId}";
 
         // Step 2: Upload UTF-8 LF CSV stream
-        await UploadCsvBatchAsync($"{jobUrl}/batches", auth.AccessToken, csvStream, cancellationToken)
+        auth = await UploadCsvBatchAsync($"{jobUrl}/batches", auth, csvStream, cancellationToken)
             .ConfigureAwait(false);
 
         // Step 3: Transition job state to UploadComplete
-        await CloseJobAsync(jobUrl, auth.AccessToken, cancellationToken).ConfigureAwait(false);
+        auth = await CloseJobAsync(jobUrl, auth, cancellationToken).ConfigureAwait(false);
 
         // Step 4: Poll asynchronously until terminal state
-        await PollUntilCompleteAsync(jobUrl, auth.AccessToken, jobId, objectName, cancellationToken)
+        auth = await PollUntilCompleteAsync(jobUrl, auth, jobId, objectName, cancellationToken)
             .ConfigureAwait(false);
 
-        // Step 5: Parse successfulResults, failedResults, and unprocessedRecords
-        (int inserted, int updated) = await ParseSuccessfulResultsAsync($"{jobUrl}/successfulResults", auth.AccessToken, cancellationToken)
-            .ConfigureAwait(false);
+        // Step 5: Stream successfulResults, failedResults, and unprocessedRecords
+        (int inserted, int updated, List<BulkSuccessfulRecord> successfulRecords, auth) =
+            await ParseSuccessfulResultsAsync($"{jobUrl}/successfulResults", auth, externalIdFieldName, cancellationToken)
+                .ConfigureAwait(false);
 
-        List<BulkFailedRecord> failedRecords = await ParseFailedResultsAsync(
+        (List<BulkFailedRecord> failedRecords, auth) = await ParseFailedResultsAsync(
             $"{jobUrl}/failedResults",
-            auth.AccessToken,
+            auth,
             externalIdFieldName,
             cancellationToken).ConfigureAwait(false);
 
         List<BulkFailedRecord> unprocessed = await ParseUnprocessedRecordsAsync(
             $"{jobUrl}/unprocessedRecords",
-            auth.AccessToken,
+            auth,
             externalIdFieldName,
             cancellationToken).ConfigureAwait(false);
 
@@ -95,12 +96,13 @@ public sealed class SalesforceBulkApiClient : ISalesforceBulkClient
             InsertedCount: inserted,
             UpdatedCount: updated,
             FailedRecords: failedRecords,
-            UnprocessedCount: unprocessed.Count);
+            UnprocessedCount: unprocessed.Count,
+            SuccessfulRecords: successfulRecords);
     }
 
-    private async Task<string> CreateUpsertJobAsync(
+    private async Task<(string JobId, SalesforceAccessToken Auth)> CreateUpsertJobAsync(
         string baseIngestUrl,
-        string accessToken,
+        SalesforceAccessToken auth,
         string objectName,
         string externalIdFieldName,
         CancellationToken cancellationToken)
@@ -112,97 +114,131 @@ public sealed class SalesforceBulkApiClient : ISalesforceBulkClient
             Operation: "upsert",
             LineEnding: "LF");
 
-        using var request = CreateAuthorizedRequest(HttpMethod.Post, baseIngestUrl, accessToken);
-        request.Content = JsonContent.Create(createPayload);
+        (HttpResponseMessage response, SalesforceAccessToken activeAuth) = await SendWithReactive401RefreshAsync(
+            auth,
+            token =>
+            {
+                HttpRequestMessage req = CreateAuthorizedRequest(HttpMethod.Post, baseIngestUrl, token.AccessToken);
+                req.Content = JsonContent.Create(createPayload);
+                return req;
+            },
+            cancellationToken).ConfigureAwait(false);
 
-        using HttpResponseMessage response = await _httpClient
-            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-            .ConfigureAwait(false);
-
-        await EnsureSuccessAsync(response, "Create Bulk API 2.0 job", cancellationToken).ConfigureAwait(false);
-
-        IngestJobStatusResponse? job = await response.Content
-            .ReadFromJsonAsync<IngestJobStatusResponse>(cancellationToken: cancellationToken)
-            .ConfigureAwait(false);
-
-        if (job is null || string.IsNullOrWhiteSpace(job.Id))
+        using (response)
         {
-            throw new InvalidOperationException("Salesforce Bulk API 2.0 Create Job response did not include a job Id.");
+            await EnsureSuccessAsync(response, "Create Bulk API 2.0 job", cancellationToken).ConfigureAwait(false);
+
+            IngestJobStatusResponse? job = await response.Content
+                .ReadFromJsonAsync<IngestJobStatusResponse>(cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+
+            if (job is null || string.IsNullOrWhiteSpace(job.Id))
+            {
+                throw new InvalidOperationException("Salesforce Bulk API 2.0 Create Job response did not include a job Id.");
+            }
+
+            _logger.LogInformation(
+                "Opened Salesforce Bulk API 2.0 Upsert JobId={SalesforceJobId} for Object={ObjectName}.",
+                StrictIdentifierValidator.SanitizeSingleLine(job.Id, 48),
+                StrictIdentifierValidator.SanitizeSingleLine(objectName, 64));
+
+            return (job.Id, activeAuth);
         }
-
-        _logger.LogInformation(
-            "Opened Salesforce Bulk API 2.0 Upsert JobId={SalesforceJobId} for Object={ObjectName}.",
-            job.Id,
-            objectName);
-
-        return job.Id;
     }
 
-    private async Task UploadCsvBatchAsync(
+    private async Task<SalesforceAccessToken> UploadCsvBatchAsync(
         string batchesUrl,
-        string accessToken,
+        SalesforceAccessToken auth,
         Stream csvStream,
         CancellationToken cancellationToken)
     {
-        using var request = CreateAuthorizedRequest(HttpMethod.Put, batchesUrl, accessToken);
-        request.Content = new RewindableStreamContent(csvStream, "text/csv; charset=UTF-8");
+        long initialPos = csvStream.CanSeek ? csvStream.Position : 0;
 
-        using HttpResponseMessage response = await _httpClient
-            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-            .ConfigureAwait(false);
+        (HttpResponseMessage response, SalesforceAccessToken activeAuth) = await SendWithReactive401RefreshAsync(
+            auth,
+            token =>
+            {
+                if (csvStream.CanSeek)
+                {
+                    csvStream.Position = initialPos;
+                }
 
-        await EnsureSuccessAsync(response, "Upload CSV batch", cancellationToken).ConfigureAwait(false);
+                HttpRequestMessage req = CreateAuthorizedRequest(HttpMethod.Put, batchesUrl, token.AccessToken);
+                req.Content = new RewindableStreamContent(csvStream, "text/csv; charset=UTF-8");
+                return req;
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        using (response)
+        {
+            await EnsureSuccessAsync(response, "Upload CSV batch", cancellationToken).ConfigureAwait(false);
+            return activeAuth;
+        }
     }
 
-    private async Task CloseJobAsync(
+    private async Task<SalesforceAccessToken> CloseJobAsync(
         string jobUrl,
-        string accessToken,
+        SalesforceAccessToken auth,
         CancellationToken cancellationToken)
     {
-        using var request = CreateAuthorizedRequest(HttpMethod.Patch, jobUrl, accessToken);
-        request.Content = JsonContent.Create(new UpdateJobStateRequest("UploadComplete"));
+        (HttpResponseMessage response, SalesforceAccessToken activeAuth) = await SendWithReactive401RefreshAsync(
+            auth,
+            token =>
+            {
+                HttpRequestMessage req = CreateAuthorizedRequest(HttpMethod.Patch, jobUrl, token.AccessToken);
+                req.Content = JsonContent.Create(new UpdateJobStateRequest("UploadComplete"));
+                return req;
+            },
+            cancellationToken).ConfigureAwait(false);
 
-        using HttpResponseMessage response = await _httpClient
-            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-            .ConfigureAwait(false);
-
-        await EnsureSuccessAsync(response, "Mark Bulk API 2.0 job UploadComplete", cancellationToken).ConfigureAwait(false);
+        using (response)
+        {
+            await EnsureSuccessAsync(response, "Mark Bulk API 2.0 job UploadComplete", cancellationToken).ConfigureAwait(false);
+            return activeAuth;
+        }
     }
 
-    private async Task PollUntilCompleteAsync(
+    private async Task<SalesforceAccessToken> PollUntilCompleteAsync(
         string jobUrl,
-        string accessToken,
+        SalesforceAccessToken auth,
         string jobId,
         string objectName,
         CancellationToken cancellationToken)
     {
         int maxAttempts = Math.Max(1, _options.MaxPollAttempts);
         TimeSpan delay = TimeSpan.FromMilliseconds(Math.Max(1, _options.PollIntervalMilliseconds));
+        SalesforceAccessToken activeAuth = auth;
 
         for (int attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            using var request = CreateAuthorizedRequest(HttpMethod.Get, jobUrl, accessToken);
-            using HttpResponseMessage response = await _httpClient
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                .ConfigureAwait(false);
+            (HttpResponseMessage response, SalesforceAccessToken refreshedAuth) = await SendWithReactive401RefreshAsync(
+                activeAuth,
+                token => CreateAuthorizedRequest(HttpMethod.Get, jobUrl, token.AccessToken),
+                cancellationToken).ConfigureAwait(false);
 
-            await EnsureSuccessAsync(response, $"Poll Bulk API 2.0 job {jobId}", cancellationToken).ConfigureAwait(false);
+            activeAuth = refreshedAuth;
 
-            IngestJobStatusResponse? status = await response.Content
-                .ReadFromJsonAsync<IngestJobStatusResponse>(cancellationToken: cancellationToken)
-                .ConfigureAwait(false);
-
-            string state = status?.State ?? string.Empty;
-            if (state.Equals("JobComplete", StringComparison.OrdinalIgnoreCase))
+            using (response)
             {
-                return;
-            }
+                await EnsureSuccessAsync(response, $"Poll Bulk API 2.0 job {jobId}", cancellationToken).ConfigureAwait(false);
 
-            if (state.Equals("Failed", StringComparison.OrdinalIgnoreCase) ||
-                state.Equals("Aborted", StringComparison.OrdinalIgnoreCase))
-            {
-                throw new InvalidOperationException(
-                    $"Salesforce Bulk API 2.0 JobId={jobId} ({objectName}) terminated with state '{state}': {status?.ErrorMessage}");
+                IngestJobStatusResponse? status = await response.Content
+                    .ReadFromJsonAsync<IngestJobStatusResponse>(cancellationToken: cancellationToken)
+                    .ConfigureAwait(false);
+
+                string state = status?.State ?? string.Empty;
+                if (state.Equals("JobComplete", StringComparison.OrdinalIgnoreCase))
+                {
+                    return activeAuth;
+                }
+
+                if (state.Equals("Failed", StringComparison.OrdinalIgnoreCase) ||
+                    state.Equals("Aborted", StringComparison.OrdinalIgnoreCase))
+                {
+                    string safeErr = PiiRedactor.SanitizeErrorMessage(status?.ErrorMessage, 256);
+                    throw new InvalidOperationException(
+                        $"Salesforce Bulk API 2.0 JobId={jobId} ({objectName}) terminated with state '{state}': {safeErr}");
+                }
             }
 
             if (attempt < maxAttempts)
@@ -215,115 +251,200 @@ public sealed class SalesforceBulkApiClient : ISalesforceBulkClient
             $"Salesforce Bulk API 2.0 JobId={jobId} ({objectName}) did not complete within {maxAttempts} polling attempts.");
     }
 
-    private async Task<(int InsertedCount, int UpdatedCount)> ParseSuccessfulResultsAsync(
+    private async Task<(int InsertedCount, int UpdatedCount, List<BulkSuccessfulRecord> Records, SalesforceAccessToken Auth)> ParseSuccessfulResultsAsync(
         string url,
-        string accessToken,
-        CancellationToken cancellationToken)
-    {
-        using var request = CreateAuthorizedRequest(HttpMethod.Get, url, accessToken);
-        request.Headers.Accept.Clear();
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/csv"));
-
-        using HttpResponseMessage response = await _httpClient
-            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-            .ConfigureAwait(false);
-
-        await EnsureSuccessAsync(response, "Fetch successfulResults", cancellationToken).ConfigureAwait(false);
-
-        await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        (IReadOnlyList<string> headers, List<string[]> rows) = Rfc4180CsvReader.ParseAll(stream);
-
-        int createdIdx = FindColumnIndex(headers, "sf__Created");
-        int inserted = 0;
-        int updated = 0;
-
-        foreach (string[] row in rows)
-        {
-            bool isCreated = createdIdx >= 0
-                && createdIdx < row.Length
-                && row[createdIdx].Equals("true", StringComparison.OrdinalIgnoreCase);
-
-            if (isCreated)
-            {
-                inserted++;
-            }
-            else
-            {
-                updated++;
-            }
-        }
-
-        return (inserted, updated);
-    }
-
-    private async Task<List<BulkFailedRecord>> ParseFailedResultsAsync(
-        string url,
-        string accessToken,
+        SalesforceAccessToken auth,
         string externalIdFieldName,
         CancellationToken cancellationToken)
     {
-        using var request = CreateAuthorizedRequest(HttpMethod.Get, url, accessToken);
-        request.Headers.Accept.Clear();
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/csv"));
+        (HttpResponseMessage response, SalesforceAccessToken activeAuth) = await SendWithReactive401RefreshAsync(
+            auth,
+            token => CreateCsvGetRequest(url, token.AccessToken),
+            cancellationToken).ConfigureAwait(false);
 
-        using HttpResponseMessage response = await _httpClient
-            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-            .ConfigureAwait(false);
-
-        await EnsureSuccessAsync(response, "Fetch failedResults", cancellationToken).ConfigureAwait(false);
-
-        await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        (IReadOnlyList<string> headers, List<string[]> rows) = Rfc4180CsvReader.ParseAll(stream);
-
-        int errorIdx = FindColumnIndex(headers, "sf__Error");
-        int legacyIdx = FindColumnIndex(headers, externalIdFieldName);
-
-        var failures = new List<BulkFailedRecord>(rows.Count);
-        foreach (string[] row in rows)
+        using (response)
         {
-            string legacyId = legacyIdx >= 0 && legacyIdx < row.Length ? row[legacyIdx] : string.Empty;
-            string rawError = errorIdx >= 0 && errorIdx < row.Length ? row[errorIdx] : "UNKNOWN_SALESFORCE_ERROR";
-            (string errorCode, string errorMessage) = SplitSalesforceError(rawError);
+            await EnsureSuccessAsync(response, "Fetch successfulResults", cancellationToken).ConfigureAwait(false);
 
-            failures.Add(new BulkFailedRecord(legacyId, errorCode, errorMessage, IsUnprocessed: false));
+            await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var reader = new StreamReader(stream, Rfc4180CsvStreamWriter.Utf8NoBom, detectEncodingFromByteOrderMarks: true, bufferSize: 16 * 1024, leaveOpen: true);
+
+            IReadOnlyList<string>? headers = null;
+            int sfIdIdx = -1;
+            int createdIdx = -1;
+            int legacyIdx = -1;
+            int inserted = 0;
+            int updated = 0;
+            var manifest = new List<BulkSuccessfulRecord>();
+
+            foreach (string[] row in Rfc4180CsvReader.ReadRecords(reader))
+            {
+                if (headers is null)
+                {
+                    headers = row;
+                    sfIdIdx = FindColumnIndex(headers, "sf__Id");
+                    createdIdx = FindColumnIndex(headers, "sf__Created");
+                    legacyIdx = FindColumnIndex(headers, externalIdFieldName);
+                    continue;
+                }
+
+                bool isCreated = createdIdx >= 0 &&
+                    createdIdx < row.Length &&
+                    row[createdIdx].Equals("true", StringComparison.OrdinalIgnoreCase);
+
+                if (isCreated)
+                {
+                    inserted++;
+                }
+                else
+                {
+                    updated++;
+                }
+
+                string sfId = sfIdIdx >= 0 && sfIdIdx < row.Length ? row[sfIdIdx] : string.Empty;
+                string legacyId = legacyIdx >= 0 && legacyIdx < row.Length ? row[legacyIdx] : string.Empty;
+                if (!string.IsNullOrEmpty(sfId) || !string.IsNullOrEmpty(legacyId))
+                {
+                    manifest.Add(new BulkSuccessfulRecord(legacyId, sfId, isCreated));
+                }
+            }
+
+            return (inserted, updated, manifest, activeAuth);
         }
+    }
 
-        return failures;
+    private async Task<(List<BulkFailedRecord> Failures, SalesforceAccessToken Auth)> ParseFailedResultsAsync(
+        string url,
+        SalesforceAccessToken auth,
+        string externalIdFieldName,
+        CancellationToken cancellationToken)
+    {
+        (HttpResponseMessage response, SalesforceAccessToken activeAuth) = await SendWithReactive401RefreshAsync(
+            auth,
+            token => CreateCsvGetRequest(url, token.AccessToken),
+            cancellationToken).ConfigureAwait(false);
+
+        using (response)
+        {
+            await EnsureSuccessAsync(response, "Fetch failedResults", cancellationToken).ConfigureAwait(false);
+
+            await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var reader = new StreamReader(stream, Rfc4180CsvStreamWriter.Utf8NoBom, detectEncodingFromByteOrderMarks: true, bufferSize: 16 * 1024, leaveOpen: true);
+
+            IReadOnlyList<string>? headers = null;
+            int errorIdx = -1;
+            int legacyIdx = -1;
+            var failures = new List<BulkFailedRecord>();
+
+            foreach (string[] row in Rfc4180CsvReader.ReadRecords(reader))
+            {
+                if (headers is null)
+                {
+                    headers = row;
+                    errorIdx = FindColumnIndex(headers, "sf__Error");
+                    legacyIdx = FindColumnIndex(headers, externalIdFieldName);
+                    continue;
+                }
+
+                string legacyId = legacyIdx >= 0 && legacyIdx < row.Length ? row[legacyIdx] : string.Empty;
+                string rawError = errorIdx >= 0 && errorIdx < row.Length ? row[errorIdx] : "UNKNOWN_SALESFORCE_ERROR";
+                (string errorCode, string errorMessage) = SplitSalesforceError(rawError);
+
+                failures.Add(new BulkFailedRecord(
+                    legacyId,
+                    errorCode,
+                    PiiRedactor.SanitizeErrorMessage(errorMessage, 512),
+                    IsUnprocessed: false));
+            }
+
+            return (failures, activeAuth);
+        }
     }
 
     private async Task<List<BulkFailedRecord>> ParseUnprocessedRecordsAsync(
         string url,
-        string accessToken,
+        SalesforceAccessToken auth,
         string externalIdFieldName,
         CancellationToken cancellationToken)
     {
-        using var request = CreateAuthorizedRequest(HttpMethod.Get, url, accessToken);
-        request.Headers.Accept.Clear();
-        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/csv"));
+        (HttpResponseMessage response, _) = await SendWithReactive401RefreshAsync(
+            auth,
+            token => CreateCsvGetRequest(url, token.AccessToken),
+            cancellationToken).ConfigureAwait(false);
 
-        using HttpResponseMessage response = await _httpClient
-            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+        using (response)
+        {
+            await EnsureSuccessAsync(response, "Fetch unprocessedRecords", cancellationToken).ConfigureAwait(false);
+
+            await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var reader = new StreamReader(stream, Rfc4180CsvStreamWriter.Utf8NoBom, detectEncodingFromByteOrderMarks: true, bufferSize: 16 * 1024, leaveOpen: true);
+
+            IReadOnlyList<string>? headers = null;
+            int legacyIdx = -1;
+            var unprocessed = new List<BulkFailedRecord>();
+
+            foreach (string[] row in Rfc4180CsvReader.ReadRecords(reader))
+            {
+                if (headers is null)
+                {
+                    headers = row;
+                    legacyIdx = FindColumnIndex(headers, externalIdFieldName);
+                    continue;
+                }
+
+                string legacyId = legacyIdx >= 0 && legacyIdx < row.Length ? row[legacyIdx] : string.Empty;
+                unprocessed.Add(new BulkFailedRecord(
+                    LegacyId: legacyId,
+                    ErrorCode: "UNPROCESSED_RECORD",
+                    ErrorMessage: "Record was returned in Bulk API 2.0 unprocessedRecords.",
+                    IsUnprocessed: true));
+            }
+
+            return unprocessed;
+        }
+    }
+
+    private async Task<(HttpResponseMessage Response, SalesforceAccessToken ActiveAuth)> SendWithReactive401RefreshAsync(
+        SalesforceAccessToken currentAuth,
+        Func<SalesforceAccessToken, HttpRequestMessage> requestFactory,
+        CancellationToken cancellationToken)
+    {
+        using HttpRequestMessage firstRequest = requestFactory(currentAuth);
+        HttpResponseMessage firstResponse = await _httpClient
+            .SendAsync(firstRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
             .ConfigureAwait(false);
 
-        await EnsureSuccessAsync(response, "Fetch unprocessedRecords", cancellationToken).ConfigureAwait(false);
+        LogLimitHeaderIfPresent(firstResponse);
 
-        await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        (IReadOnlyList<string> headers, List<string[]> rows) = Rfc4180CsvReader.ParseAll(stream);
-
-        int legacyIdx = FindColumnIndex(headers, externalIdFieldName);
-        var unprocessed = new List<BulkFailedRecord>(rows.Count);
-
-        foreach (string[] row in rows)
+        if (firstResponse.StatusCode != HttpStatusCode.Unauthorized)
         {
-            string legacyId = legacyIdx >= 0 && legacyIdx < row.Length ? row[legacyIdx] : string.Empty;
-            unprocessed.Add(new BulkFailedRecord(
-                LegacyId: legacyId,
-                ErrorCode: "UNPROCESSED_RECORD",
-                ErrorMessage: "Record was returned in Bulk API 2.0 unprocessedRecords.",
-                IsUnprocessed: true));
+            return (firstResponse, currentAuth);
         }
 
-        return unprocessed;
+        firstResponse.Dispose();
+        _logger.LogWarning("Received HTTP 401 Unauthorized from Salesforce; invalidating cached OAuth token and retrying once.");
+        _authClient.InvalidateCachedToken();
+
+        SalesforceAccessToken refreshedAuth = await _authClient.GetAccessTokenAsync(cancellationToken).ConfigureAwait(false);
+        using HttpRequestMessage retryRequest = requestFactory(refreshedAuth);
+        HttpResponseMessage retryResponse = await _httpClient
+            .SendAsync(retryRequest, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+            .ConfigureAwait(false);
+
+        LogLimitHeaderIfPresent(retryResponse);
+        return (retryResponse, refreshedAuth);
+    }
+
+    private void LogLimitHeaderIfPresent(HttpResponseMessage response)
+    {
+        if (response.Headers.TryGetValues("Sforce-Limit-Info", out IEnumerable<string>? values))
+        {
+            string joined = StrictIdentifierValidator.SanitizeSingleLine(string.Join("; ", values), 160);
+            if (!string.IsNullOrEmpty(joined))
+            {
+                _logger.LogInformation("Salesforce API quota telemetry: Sforce-Limit-Info={LimitInfo}", joined);
+            }
+        }
     }
 
     private static HttpRequestMessage CreateAuthorizedRequest(HttpMethod method, string url, string accessToken)
@@ -331,6 +452,14 @@ public sealed class SalesforceBulkApiClient : ISalesforceBulkClient
         var request = new HttpRequestMessage(method, url);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+        return request;
+    }
+
+    private static HttpRequestMessage CreateCsvGetRequest(string url, string accessToken)
+    {
+        HttpRequestMessage request = CreateAuthorizedRequest(HttpMethod.Get, url, accessToken);
+        request.Headers.Accept.Clear();
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/csv"));
         return request;
     }
 
@@ -344,14 +473,11 @@ public sealed class SalesforceBulkApiClient : ISalesforceBulkClient
             return;
         }
 
-        string detail = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-        if (detail.Length > 500)
-        {
-            detail = detail[..500];
-        }
+        string rawDetail = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        string safeDetail = PiiRedactor.SanitizeErrorMessage(rawDetail, 500);
 
         throw new HttpRequestException(
-            $"{operationDescription} failed with HTTP {(int)response.StatusCode} ({response.ReasonPhrase}): {detail}",
+            $"{operationDescription} failed with HTTP {(int)response.StatusCode} ({response.ReasonPhrase}): {safeDetail}",
             inner: null,
             statusCode: response.StatusCode);
     }

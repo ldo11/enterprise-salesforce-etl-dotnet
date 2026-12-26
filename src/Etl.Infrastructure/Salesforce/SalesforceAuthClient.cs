@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json.Serialization;
 using GuidewireSalesforceEtl.Core.Configuration;
+using GuidewireSalesforceEtl.Core.Migration.Security;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -14,11 +15,14 @@ public sealed record SalesforceAccessToken(
 public interface ISalesforceAuthClient
 {
     Task<SalesforceAccessToken> GetAccessTokenAsync(CancellationToken cancellationToken = default);
+
+    void InvalidateCachedToken();
 }
 
 /// <summary>
 /// Authenticates against Salesforce using the OAuth 2.0 Client Credentials Flow
-/// (<c>POST /services/oauth2/token</c>) with thread-safe in-memory token caching.
+/// (<c>POST /services/oauth2/token</c>) with thread-safe in-memory token caching,
+/// reactive 401 cache invalidation, and hard production-Salesforce host blocking.
 /// Never logs ClientSecret or raw bearer tokens.
 /// </summary>
 public sealed class SalesforceAuthClient : ISalesforceAuthClient, IDisposable
@@ -41,9 +45,12 @@ public sealed class SalesforceAuthClient : ISalesforceAuthClient, IDisposable
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
+    public void InvalidateCachedToken() =>
+        Interlocked.Exchange(ref _cachedToken, null);
+
     public async Task<SalesforceAccessToken> GetAccessTokenAsync(CancellationToken cancellationToken = default)
     {
-        SalesforceAccessToken? current = _cachedToken;
+        SalesforceAccessToken? current = Volatile.Read(ref _cachedToken);
         if (current is not null && current.ExpiresAtUtc > DateTime.UtcNow.AddMinutes(2))
         {
             return current;
@@ -57,10 +64,10 @@ public sealed class SalesforceAuthClient : ISalesforceAuthClient, IDisposable
                 return _cachedToken;
             }
 
-            if (string.IsNullOrWhiteSpace(_options.DomainUrl))
-            {
-                throw new InvalidOperationException("Salesforce:DomainUrl must be configured for Live mode.");
-            }
+            Uri validatedDomain = SalesforceHostGuard.ValidateLiveSalesforceUrl(
+                _options.DomainUrl,
+                _options.ConfirmSandbox,
+                "Salesforce:DomainUrl");
 
             if (string.IsNullOrWhiteSpace(_options.ClientId) || string.IsNullOrWhiteSpace(_options.ClientSecret))
             {
@@ -69,7 +76,7 @@ public sealed class SalesforceAuthClient : ISalesforceAuthClient, IDisposable
                     "Configure them via 'dotnet user-secrets' or environment variables.");
             }
 
-            string tokenEndpoint = $"{_options.DomainUrl.TrimEnd('/')}/services/oauth2/token";
+            string tokenEndpoint = $"{validatedDomain.GetLeftPart(UriPartial.Authority)}/services/oauth2/token";
 
             using var request = new HttpRequestMessage(HttpMethod.Post, tokenEndpoint)
             {
@@ -104,14 +111,20 @@ public sealed class SalesforceAuthClient : ISalesforceAuthClient, IDisposable
                 throw new InvalidOperationException("Salesforce OAuth 2.0 response did not contain access_token and instance_url.");
             }
 
+            Uri validatedInstance = SalesforceHostGuard.ValidateLiveSalesforceUrl(
+                payload.InstanceUrl,
+                _options.ConfirmSandbox,
+                "OAuth instance_url");
+
+            string safeInstanceUrl = validatedInstance.GetLeftPart(UriPartial.Authority);
             _cachedToken = new SalesforceAccessToken(
                 AccessToken: payload.AccessToken,
-                InstanceUrl: payload.InstanceUrl.TrimEnd('/'),
+                InstanceUrl: safeInstanceUrl,
                 ExpiresAtUtc: DateTime.UtcNow.Add(DefaultTokenLifetime));
 
             _logger.LogInformation(
-                "Acquired Salesforce OAuth 2.0 access token for InstanceUrl={InstanceUrl}.",
-                _cachedToken.InstanceUrl);
+                "Acquired Salesforce OAuth 2.0 access token for non-production InstanceUrl={InstanceUrl}.",
+                StrictIdentifierValidator.SanitizeSingleLine(safeInstanceUrl, 128));
 
             return _cachedToken;
         }

@@ -1,6 +1,8 @@
 using GuidewireSalesforceEtl.Core.Abstractions;
 using GuidewireSalesforceEtl.Core.Configuration;
+using GuidewireSalesforceEtl.Core.Migration.Execution;
 using GuidewireSalesforceEtl.Core.Orchestration;
+using GuidewireSalesforceEtl.Infrastructure.Migration;
 using GuidewireSalesforceEtl.Infrastructure.Salesforce;
 using GuidewireSalesforceEtl.Infrastructure.SqlServer;
 using Microsoft.Extensions.Configuration;
@@ -80,6 +82,56 @@ public static class DependencyInjection
 
         services.AddTransient<EtlSyncOrchestrator>();
 
+        return services;
+    }
+
+    public static IServiceCollection AddMigrationToolkit(
+        this IServiceCollection services,
+        IConfiguration configuration,
+        IGenericSourceReader sourceReader,
+        IMigrationStateStore stateStore,
+        bool useMockSalesforce,
+        bool confirmSandbox = false)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(configuration);
+        ArgumentNullException.ThrowIfNull(sourceReader);
+        ArgumentNullException.ThrowIfNull(stateStore);
+
+        services.Configure<SalesforceOptions>(options =>
+        {
+            configuration.GetSection(SalesforceOptions.SectionName).Bind(options);
+            options.UseMock = useMockSalesforce;
+            options.ConfirmSandbox = confirmSandbox;
+        });
+
+        services.AddSingleton(sourceReader);
+        services.AddSingleton<IMigrationStateStore>(stateStore);
+        services.AddSingleton<IEtlStateStore>(stateStore);
+
+        if (useMockSalesforce)
+        {
+            services.AddSingleton<MockSalesforceBulkClient>();
+            services.AddSingleton<ISalesforceBulkClient>(sp => sp.GetRequiredService<MockSalesforceBulkClient>());
+        }
+        else
+        {
+            services
+                .AddHttpClient<ISalesforceAuthClient, SalesforceAuthClient>()
+                .AddPolicyHandler((sp, _) =>
+                    SalesforceResiliencePolicies.CreateRetryPolicy(
+                        sp.GetRequiredService<IOptions<SalesforceOptions>>().Value,
+                        sp.GetRequiredService<ILogger<SalesforceAuthClient>>()));
+
+            services
+                .AddHttpClient<ISalesforceBulkClient, SalesforceBulkApiClient>()
+                .AddPolicyHandler((sp, _) =>
+                    SalesforceResiliencePolicies.CreateRetryPolicy(
+                        sp.GetRequiredService<IOptions<SalesforceOptions>>().Value,
+                        sp.GetRequiredService<ILogger<SalesforceBulkApiClient>>()));
+        }
+
+        services.AddTransient<ConfigDrivenSyncOrchestrator>();
         return services;
     }
 }

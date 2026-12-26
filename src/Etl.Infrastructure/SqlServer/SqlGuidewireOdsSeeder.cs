@@ -2,6 +2,7 @@ using System.Diagnostics;
 using GuidewireSalesforceEtl.Core.Abstractions;
 using GuidewireSalesforceEtl.Core.Configuration;
 using GuidewireSalesforceEtl.Core.Entities;
+using GuidewireSalesforceEtl.Core.Migration.Security;
 using GuidewireSalesforceEtl.Core.Models;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
@@ -233,13 +234,14 @@ public sealed class SqlGuidewireOdsSeeder : IGuidewireOdsSeeder
             return;
         }
 
+        string quotedDb = StrictIdentifierValidator.QuoteSqlServer(targetDatabase);
         builder.InitialCatalog = "master";
+        builder.Encrypt = SqlConnectionEncryptOption.Mandatory;
 
         await using var masterConnection = new SqlConnection(builder.ConnectionString);
         await masterConnection.OpenAsync(cancellationToken).ConfigureAwait(false);
 
-        string safeDbLiteral = targetDatabase.Replace("]", "]]", StringComparison.Ordinal);
-        string sql = $"IF DB_ID(@DbName) IS NULL EXEC(N'CREATE DATABASE [{safeDbLiteral}]');";
+        string sql = $"IF DB_ID(@DbName) IS NULL EXEC(N'CREATE DATABASE {quotedDb}');";
 
         await using var cmd = new SqlCommand(sql, masterConnection)
         {
