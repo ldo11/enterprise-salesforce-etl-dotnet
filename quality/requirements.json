@@ -125,6 +125,60 @@
       "depends_on": ["REQ-004"],
       "inferred": true,
       "tags": ["resilience", "integration"]
+    },
+    {
+      "id": "REQ-008",
+      "title": "Scan SQL DDL, C# ORM models, and FK heuristics into canonical SchemaInventory v1.0",
+      "type": "functional",
+      "description": "MigrationScannerService combines SQL Server and PostgreSQL DDL parsing, C# ORM/config-key scanning, and confidence-scored FK heuristic inference (< 0.80) into deterministic inventory.json v1.0 artifacts.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "A repository containing SQL Server or PostgreSQL DDL and C# entity definitions", "when": "The scan subcommand executes", "then": "Emits valid inventory.json v1.0 covering tables, columns, PKs, covering indexes, explicit FKs, and heuristic FKs (< 0.80 confidence)" },
+        { "given": "Invalid or missing CLI scan arguments", "when": "CommandLineOptions.Parse runs", "then": "Throws an explicit validation error and preserves legacy Guidewire CLI flags" }
+      ],
+      "owner": "ldo11",
+      "source": "src/Etl.Infrastructure/Scanning/MigrationScannerService.cs",
+      "version": 1,
+      "inferred": false,
+      "tags": ["migration", "scanner", "m1"]
+    },
+    {
+      "id": "REQ-009",
+      "title": "Enforce read-only source DB introspection and zero-PII, zero-secret schema profiling",
+      "type": "nfr",
+      "nfr_category": "security",
+      "description": "Schema introspectors enforce read-only database connections, select aggregate statistics only (zero raw row values), exclude .env and config scalar values, reject SQL injection identifiers, and block secret patterns during serialization.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "SQL Server or PostgreSQL source connections and codebase config files", "when": "Introspection or codebase scanning executes", "then": "Enforces read-only connection flags, selects counts/lengths only, and omits all raw rows and secret values" },
+        { "given": "Untrusted SQL identifiers or an inventory containing a secret pattern", "when": "Identifier quoting or inventory serialization runs", "then": "Rejects the operation with an explicit exception" }
+      ],
+      "owner": "ldo11",
+      "source": "src/Etl.Core/Migration/Security/StrictIdentifierValidator.cs",
+      "version": 1,
+      "depends_on": ["REQ-008"],
+      "inferred": false,
+      "tags": ["security", "privacy", "read-only", "m1"]
+    },
+    {
+      "id": "REQ-010",
+      "title": "Generate deterministic Markdown database documentation with Mermaid ER diagram",
+      "type": "functional",
+      "description": "DbDocumentRenderer and the doc CLI subcommand render a zero-PII Markdown database specification including a Mermaid erDiagram, column catalog, FK provenance/confidence, indexes, and risk warnings.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "A valid SchemaInventory v1.0 JSON file", "when": "The doc subcommand executes", "then": "Writes deterministic LF-normalized Markdown with Mermaid erDiagram and table/FK/index catalogs" },
+        { "given": "A missing or invalid inventory path", "when": "The doc subcommand executes", "then": "Returns a non-zero exit code with a sanitized error message" }
+      ],
+      "owner": "ldo11",
+      "source": "src/Etl.Core/Migration/Inventory/DbDocumentRenderer.cs",
+      "version": 1,
+      "depends_on": ["REQ-008"],
+      "inferred": false,
+      "tags": ["documentation", "mermaid", "m1"]
     }
   ]
 }
