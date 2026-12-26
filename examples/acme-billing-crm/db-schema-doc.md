@@ -80,7 +80,7 @@ erDiagram
 #### Foreign Keys
 
 | Column | References | Source | Confidence |
-|---|---|---|---|---:|
+|---|---|---|---:|
 | `org_id` | `public.crm_organizations.org_id` | `db_constraint` | 1.00 |
 
 #### Indexes
@@ -109,7 +109,7 @@ erDiagram
 #### Foreign Keys
 
 | Column | References | Source | Confidence |
-|---|---|---|---|---:|
+|---|---|---|---:|
 | `parent_org_id` | `public.crm_organizations.org_id` | `db_constraint` | 1.00 |
 
 #### Indexes
@@ -136,7 +136,7 @@ erDiagram
 #### Foreign Keys
 
 | Column | References | Source | Confidence |
-|---|---|---|---|---:|
+|---|---|---|---:|
 | `org_id` | `public.crm_organizations.org_id` | `db_constraint` | 1.00 |
 
 #### Indexes
@@ -163,7 +163,7 @@ erDiagram
 #### Foreign Keys
 
 | Column | References | Source | Confidence |
-|---|---|---|---|---:|
+|---|---|---|---:|
 | `billing_contact_id` | `public.crm_billing_contacts.contact_id` | `heuristic` | 0.74 |
 | `org_id` | `public.crm_organizations.org_id` | `db_constraint` | 1.00 |
 

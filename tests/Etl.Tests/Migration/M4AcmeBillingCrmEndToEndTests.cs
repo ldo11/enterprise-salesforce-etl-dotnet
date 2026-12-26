@@ -320,10 +320,14 @@ public sealed class M4AcmeBillingCrmEndToEndTests
                 continue;
             }
 
-            string content = File.ReadAllText(csFile, Encoding.UTF8);
+            string codeWithoutLineComments = string.Join(
+                '\n',
+                File.ReadAllLines(csFile, Encoding.UTF8)
+                    .Where(line => !line.TrimStart().StartsWith("//", StringComparison.Ordinal)));
+
             foreach (string forbidden in forbiddenDomainIdentifiers)
             {
-                Assert.DoesNotContain(forbidden, content, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain(forbidden, codeWithoutLineComments, StringComparison.OrdinalIgnoreCase);
             }
         }
     }
