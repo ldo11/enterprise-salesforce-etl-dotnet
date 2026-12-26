@@ -3,19 +3,22 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using GuidewireSalesforceEtl.Core.Abstractions;
 using GuidewireSalesforceEtl.Core.Csv;
+using GuidewireSalesforceEtl.Core.Migration.Execution;
+using GuidewireSalesforceEtl.Core.Migration.Mapping;
+using GuidewireSalesforceEtl.Core.Migration.Security;
 using GuidewireSalesforceEtl.Core.Models;
 
 namespace GuidewireSalesforceEtl.Infrastructure.Salesforce;
 
 /// <summary>
 /// Deterministic in-memory Salesforce Bulk API 2.0 simulator enabled by default (<c>UseMock = true</c>).
-/// Validates strict LF line endings, expected object CSV headers, External ID relationships
-/// (<c>Account.Legacy_ID__c</c>), <c>#N/A</c> null clearing, <c>sf__Id</c>/<c>sf__Created</c> upsert idempotency,
-/// and routes malformed records to <c>FailedRecords</c> so CI and local runs execute without external secrets.
+/// Supports both the legacy Guidewire preset and schema-driven validation configured from
+/// <see cref="MigrationMappingSpec"/> (any standard or allowed custom Salesforce object, 2-pass self-FKs,
+/// dynamic parent relationship lookups, <c>#N/A</c> null clearing, sanitized error messages, and manifest IDs).
 /// </summary>
-public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient
+public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient, ISchemaConfigurableBulkClient
 {
-    private static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> ExpectedHeadersByObject =
+    private static readonly IReadOnlyDictionary<string, IReadOnlyList<string>> DefaultGuidewireHeadersByObject =
         new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase)
         {
             [SalesforceEntityNames.Account] = SalesforceAccountRecord.Headers,
@@ -23,21 +26,50 @@ public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient
             [SalesforceEntityNames.Opportunity] = SalesforceOpportunityRecord.Headers
         };
 
-    private static readonly IReadOnlyDictionary<string, string> KeyPrefixByObject =
-        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-        {
-            [SalesforceEntityNames.Account] = "001",
-            [SalesforceEntityNames.Contact] = "003",
-            [SalesforceEntityNames.Opportunity] = "006"
-        };
-
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, StoredMockSObject>> _store =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private readonly ConcurrentDictionary<string, ConfiguredObjectSchema> _configuredSchemas =
         new(StringComparer.OrdinalIgnoreCase);
 
     private long _jobSequence;
     private long _recordIdSequence;
 
     public int TotalJobsProcessed => (int)Interlocked.Read(ref _jobSequence);
+
+    public void ConfigureFromMappingSpec(MigrationMappingSpec spec)
+    {
+        ArgumentNullException.ThrowIfNull(spec);
+        MappingYamlSerializer.NormalizeNullCollections(spec);
+
+        _configuredSchemas.Clear();
+
+        foreach (EntityMappingSpec entity in spec.Entities)
+        {
+            string obj = entity.TargetObject.Trim();
+            var allowedHeaders = new HashSet<string>(
+                entity.Fields.Select(f => f.Target.Trim()),
+                StringComparer.OrdinalIgnoreCase);
+
+            var optionalRelationshipHeaders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (FieldMappingSpec field in entity.Fields)
+            {
+                string target = field.Target.Trim();
+                if (SalesforceFieldCatalog.TryParseRelationshipHeader(obj, target, out string relName, out _, out _))
+                {
+                    if (field.NullableClear || relName.Equals("Parent", StringComparison.OrdinalIgnoreCase))
+                    {
+                        optionalRelationshipHeaders.Add(target);
+                    }
+                }
+            }
+
+            _configuredSchemas[obj] = new ConfiguredObjectSchema(
+                ObjectName: obj,
+                AllowedHeaders: allowedHeaders,
+                OptionalRelationshipHeaders: optionalRelationshipHeaders);
+        }
+    }
 
     public int GetRecordCount(string objectName) =>
         _store.TryGetValue(objectName, out ConcurrentDictionary<string, StoredMockSObject>? table)
@@ -73,7 +105,10 @@ public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient
         ArgumentException.ThrowIfNullOrWhiteSpace(externalIdFieldName);
         ArgumentNullException.ThrowIfNull(csvStream);
 
-        if (!ExpectedHeadersByObject.TryGetValue(objectName, out IReadOnlyList<string>? expectedHeaders))
+        bool isConfiguredMode = _configuredSchemas.TryGetValue(objectName, out ConfiguredObjectSchema? configuredSchema);
+        IReadOnlyList<string>? legacyExpectedHeaders = null;
+
+        if (!isConfiguredMode && !DefaultGuidewireHeadersByObject.TryGetValue(objectName, out legacyExpectedHeaders))
         {
             throw new InvalidOperationException($"Unsupported Salesforce object '{objectName}' in MockSalesforceBulkClient.");
         }
@@ -87,7 +122,14 @@ public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient
         buffer.Position = 0;
         (IReadOnlyList<string> actualHeaders, List<string[]> rows) = Rfc4180CsvReader.ParseAll(buffer);
 
-        ValidateHeaders(objectName, externalIdFieldName, expectedHeaders, actualHeaders);
+        if (isConfiguredMode)
+        {
+            ValidateConfiguredHeaders(objectName, externalIdFieldName, configuredSchema!, actualHeaders);
+        }
+        else
+        {
+            ValidateLegacyHeaders(objectName, externalIdFieldName, legacyExpectedHeaders!, actualHeaders);
+        }
 
         long jobNum = Interlocked.Increment(ref _jobSequence);
         string jobId = $"750MOCK{jobNum:D11}";
@@ -99,6 +141,7 @@ public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient
         int inserted = 0;
         int updated = 0;
         var failed = new List<BulkFailedRecord>();
+        var succeeded = new List<BulkSuccessfulRecord>(rows.Count);
 
         int legacyIdx = IndexOfHeader(actualHeaders, externalIdFieldName);
 
@@ -132,7 +175,11 @@ public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient
                 continue;
             }
 
-            BulkFailedRecord? validationFailure = ValidateDomainRecord(objectName, legacyId, rowMap);
+            bool isExistingRecord = objectTable.ContainsKey(legacyId);
+            BulkFailedRecord? validationFailure = isConfiguredMode
+                ? ValidateSchemaDrivenRecord(objectName, legacyId, rowMap, configuredSchema!, isExistingRecord)
+                : ValidateLegacyGuidewireRecord(objectName, legacyId, rowMap);
+
             if (validationFailure is not null)
             {
                 failed.Add(validationFailure);
@@ -140,7 +187,7 @@ public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient
             }
 
             bool created = false;
-            objectTable.AddOrUpdate(
+            StoredMockSObject persisted = objectTable.AddOrUpdate(
                 legacyId,
                 addValueFactory: key =>
                 {
@@ -166,6 +213,8 @@ public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient
             {
                 updated++;
             }
+
+            succeeded.Add(new BulkSuccessfulRecord(legacyId, persisted.SalesforceId, created));
         }
 
         return new BulkUpsertBatchResult(
@@ -173,7 +222,8 @@ public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient
             InsertedCount: inserted,
             UpdatedCount: updated,
             FailedRecords: failed,
-            UnprocessedCount: 0);
+            UnprocessedCount: 0,
+            SuccessfulRecords: succeeded);
     }
 
     private static void ValidateBinaryBulkApiInvariants(ReadOnlySpan<byte> bytes)
@@ -204,7 +254,7 @@ public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient
         }
     }
 
-    private static void ValidateHeaders(
+    private static void ValidateLegacyHeaders(
         string objectName,
         string externalIdFieldName,
         IReadOnlyList<string> expectedHeaders,
@@ -226,7 +276,157 @@ public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient
         }
     }
 
-    private BulkFailedRecord? ValidateDomainRecord(
+    private static void ValidateConfiguredHeaders(
+        string objectName,
+        string externalIdFieldName,
+        ConfiguredObjectSchema configured,
+        IReadOnlyList<string> actualHeaders)
+    {
+        if (IndexOfHeader(actualHeaders, externalIdFieldName) < 0)
+        {
+            throw new FormatException(
+                $"CSV header for {objectName} is missing External ID column '{externalIdFieldName}'.");
+        }
+
+        foreach (string header in actualHeaders)
+        {
+            if (!configured.AllowedHeaders.Contains(header))
+            {
+                throw new FormatException(
+                    $"CSV header '{header}' on {objectName} is not declared in mapping.yaml.");
+            }
+        }
+    }
+
+    private BulkFailedRecord? ValidateSchemaDrivenRecord(
+        string objectName,
+        string legacyId,
+        IReadOnlyDictionary<string, string> rowMap,
+        ConfiguredObjectSchema configured,
+        bool isExistingRecord)
+    {
+        // 1. Validate relationship lookups present in this pass
+        foreach ((string header, string rawCell) in rowMap)
+        {
+            if (!SalesforceFieldCatalog.TryParseRelationshipHeader(
+                    objectName,
+                    header,
+                    out _,
+                    out string parentObject,
+                    out string refExtIdField))
+            {
+                continue;
+            }
+
+            if (IsNullOrMissing(rawCell))
+            {
+                if (configured.OptionalRelationshipHeaders.Contains(header))
+                {
+                    continue;
+                }
+
+                return new BulkFailedRecord(
+                    legacyId,
+                    "INVALID_FIELD",
+                    $"Foreign key external ID not specified for field {refExtIdField} in entity {parentObject}");
+            }
+
+            if (!ParentRecordExists(parentObject, rawCell))
+            {
+                string safeParentKey = PiiRedactor.SanitizeErrorMessage(rawCell, 64);
+                return new BulkFailedRecord(
+                    legacyId,
+                    "INVALID_FIELD",
+                    $"Foreign key external ID: {safeParentKey} not found for field {refExtIdField} in entity {parentObject}");
+            }
+        }
+
+        // 2. Validate standard Salesforce required fields (on create, or if explicitly cleared in update CSV)
+        foreach (SalesforceStandardFieldConstraint std in SalesforceFieldCatalog.GetConstraintsForObject(objectName))
+        {
+            bool headerPresent = rowMap.TryGetValue(std.FieldName, out string? cellVal);
+
+            if (std.RequiredOnCreate)
+            {
+                if ((!isExistingRecord && (!headerPresent || IsNullOrMissing(cellVal))) ||
+                    (isExistingRecord && headerPresent && IsNullOrMissing(cellVal)))
+                {
+                    return new BulkFailedRecord(
+                        legacyId,
+                        "REQUIRED_FIELD_MISSING",
+                        $"Required fields are missing: [{std.FieldName}]");
+                }
+            }
+
+            if (!headerPresent || IsNullOrMissing(cellVal))
+            {
+                continue;
+            }
+
+            if (std.MaxLength is int maxLen && cellVal!.Length > maxLen)
+            {
+                return new BulkFailedRecord(
+                    legacyId,
+                    "STRING_TOO_LONG",
+                    $"{std.FieldName}: data value too large (max length={maxLen}).");
+            }
+
+            switch (std.Kind)
+            {
+                case SalesforceFieldKind.Email:
+                    if (!SimpleEmailRegex().IsMatch(cellVal!))
+                    {
+                        return new BulkFailedRecord(
+                            legacyId,
+                            "INVALID_EMAIL_ADDRESS",
+                            "Email: invalid email address format (raw value redacted).");
+                    }
+
+                    break;
+
+                case SalesforceFieldKind.Date:
+                    if (!DateOnly.TryParseExact(cellVal!, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out DateOnly d) ||
+                        d < ConfigDrivenRecordMapper.SalesforceMinDate ||
+                        d > ConfigDrivenRecordMapper.SalesforceMaxDate)
+                    {
+                        return new BulkFailedRecord(
+                            legacyId,
+                            "INVALID_DATE_FIELD",
+                            $"{std.FieldName} must be formatted as YYYY-MM-DD within 1700-01-01..4000-12-31.");
+                    }
+
+                    break;
+
+                case SalesforceFieldKind.Decimal:
+                    if (!decimal.TryParse(cellVal!, NumberStyles.Number, CultureInfo.InvariantCulture, out decimal dec) ||
+                        (std.NonNegative && dec < 0m))
+                    {
+                        return new BulkFailedRecord(
+                            legacyId,
+                            "FIELD_CUSTOM_VALIDATION_EXCEPTION",
+                            $"{std.FieldName} must be a valid {(std.NonNegative ? "non-negative " : string.Empty)}decimal.");
+                    }
+
+                    break;
+
+                case SalesforceFieldKind.Integer:
+                    if (!long.TryParse(cellVal!, NumberStyles.Integer, CultureInfo.InvariantCulture, out long num) ||
+                        (std.NonNegative && num < 0))
+                    {
+                        return new BulkFailedRecord(
+                            legacyId,
+                            "FIELD_CUSTOM_VALIDATION_EXCEPTION",
+                            $"{std.FieldName} must be a valid {(std.NonNegative ? "non-negative " : string.Empty)}integer.");
+                    }
+
+                    break;
+            }
+        }
+
+        return null;
+    }
+
+    private BulkFailedRecord? ValidateLegacyGuidewireRecord(
         string objectName,
         string legacyId,
         IReadOnlyDictionary<string, string> rowMap)
@@ -247,12 +447,12 @@ public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient
         if (objectName.Equals(SalesforceEntityNames.Contact, StringComparison.OrdinalIgnoreCase))
         {
             string parentAgencyId = rowMap["Account.Legacy_ID__c"];
-            if (IsNullOrMissing(parentAgencyId) || !AccountExists(parentAgencyId))
+            if (IsNullOrMissing(parentAgencyId) || !ParentRecordExists(SalesforceEntityNames.Account, parentAgencyId))
             {
                 return new BulkFailedRecord(
                     legacyId,
                     "INVALID_FIELD",
-                    $"Foreign key external ID: {parentAgencyId} not found for field Legacy_ID__c in entity Account");
+                    $"Foreign key external ID: {PiiRedactor.SanitizeErrorMessage(parentAgencyId, 64)} not found for field Legacy_ID__c in entity Account");
             }
 
             if (IsNullOrMissing(rowMap["LastName"]))
@@ -271,7 +471,7 @@ public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient
                 return new BulkFailedRecord(
                     legacyId,
                     "INVALID_EMAIL_ADDRESS",
-                    $"Email: invalid email address: {email}");
+                    "Email: invalid email address format (raw value redacted).");
             }
 
             return null;
@@ -280,12 +480,12 @@ public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient
         if (objectName.Equals(SalesforceEntityNames.Opportunity, StringComparison.OrdinalIgnoreCase))
         {
             string parentAgencyId = rowMap["Account.Legacy_ID__c"];
-            if (IsNullOrMissing(parentAgencyId) || !AccountExists(parentAgencyId))
+            if (IsNullOrMissing(parentAgencyId) || !ParentRecordExists(SalesforceEntityNames.Account, parentAgencyId))
             {
                 return new BulkFailedRecord(
                     legacyId,
                     "INVALID_FIELD",
-                    $"Foreign key external ID: {parentAgencyId} not found for field Legacy_ID__c in entity Account");
+                    $"Foreign key external ID: {PiiRedactor.SanitizeErrorMessage(parentAgencyId, 64)} not found for field Legacy_ID__c in entity Account");
             }
 
             if (IsNullOrMissing(rowMap["Name"]))
@@ -326,13 +526,13 @@ public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient
         return null;
     }
 
-    private bool AccountExists(string accountLegacyId) =>
-        _store.TryGetValue(SalesforceEntityNames.Account, out ConcurrentDictionary<string, StoredMockSObject>? accounts)
-        && accounts.ContainsKey(accountLegacyId);
+    private bool ParentRecordExists(string parentObjectName, string parentLegacyId) =>
+        _store.TryGetValue(parentObjectName, out ConcurrentDictionary<string, StoredMockSObject>? table) &&
+        table.ContainsKey(parentLegacyId);
 
     private string GenerateSalesforceId(string objectName)
     {
-        string prefix = KeyPrefixByObject.TryGetValue(objectName, out string? p) ? p : "a00";
+        string prefix = SalesforceFieldCatalog.GetKeyPrefix(objectName);
         long seq = Interlocked.Increment(ref _recordIdSequence);
         return $"{prefix}{seq:D12}AAA";
     }
@@ -368,6 +568,11 @@ public sealed partial class MockSalesforceBulkClient : ISalesforceBulkClient
 
     [GeneratedRegex(@"^[^@\s]+@[^@\s]+\.[^@\s]+$", RegexOptions.CultureInvariant)]
     private static partial Regex SimpleEmailRegex();
+
+    private sealed record ConfiguredObjectSchema(
+        string ObjectName,
+        HashSet<string> AllowedHeaders,
+        HashSet<string> OptionalRelationshipHeaders);
 
     private sealed record StoredMockSObject(
         string SalesforceId,

@@ -18,11 +18,12 @@ public sealed class SalesforceBulkApiClientPollyTests
     {
         var options = new SalesforceOptions
         {
-            DomainUrl = "https://orgfarm-723f4284e3-dev-ed.develop.my.salesforce.com",
+            DomainUrl = "https://example-dev-ed.develop.my.salesforce.com",
             ApiVersion = "v60.0",
             ClientId = "test-client-id",
             ClientSecret = "test-client-secret",
             UseMock = false,
+            ConfirmSandbox = true,
             PollIntervalMilliseconds = 5,
             MaxPollAttempts = 10,
             HttpRetryCount = 3,
@@ -125,7 +126,7 @@ public sealed class SalesforceBulkApiClientPollyTests
                 return JsonResponse(HttpStatusCode.OK, """
                     {
                       "access_token": "mock_live_access_token",
-                      "instance_url": "https://orgfarm-723f4284e3-dev-ed.develop.my.salesforce.com"
+                      "instance_url": "https://example-dev-ed.develop.my.salesforce.com"
                     }
                     """);
             }

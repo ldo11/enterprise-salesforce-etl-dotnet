@@ -216,6 +216,80 @@
       "depends_on": ["REQ-011"],
       "inferred": false,
       "tags": ["security", "governance", "approval-gate", "m2"]
+    },
+    {
+      "id": "REQ-013",
+      "title": "Run deterministic pre-load Data Quality checks (DQ-01..DQ-10) and Salesforce API/storage budget estimation",
+      "type": "functional",
+      "description": "PreLoadDataQualityChecker and the plan CLI subcommand evaluate DQ-01..DQ-10 prior to Bulk API calls, emit zero-PII dq-report.json findings, estimate REST API calls, and warn when projected storage exceeds the 5 MB Developer Edition cap.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "An approved or draft mapping.yaml and source dataset", "when": "PreLoadDataQualityChecker or the plan subcommand runs", "then": "Detects DQ-01..DQ-10 defects without echoing PII and flags Developer Edition 5 MB storage cap breaches" },
+        { "given": "Blocking DQ errors such as case-insensitive duplicate External IDs (policy=fail) or unmapped picklists (onUnmapped=fail)", "when": "The plan subcommand executes", "then": "Marks hasBlockingErrors=true and exits with non-zero code" }
+      ],
+      "owner": "ldo11",
+      "source": "src/Etl.Core/Migration/Execution/PreLoadDataQualityChecker.cs",
+      "version": 1,
+      "depends_on": ["REQ-011"],
+      "inferred": false,
+      "tags": ["data-quality", "quota", "plan", "m3"]
+    },
+    {
+      "id": "REQ-014",
+      "title": "Block production Salesforce orgs, isolate ETL state from source DBs, sanitize PII errors, and neutralize report CSV formulas",
+      "type": "nfr",
+      "nfr_category": "security",
+      "description": "SalesforceHostGuard blocks production and non-HTTPS URLs and requires --confirm-sandbox; FileEtlStateStore persists watermarks/DLQ/manifests locally with zero source DB writes; PiiRedactor scrubs emails/phones/SSNs/tokens from DLQ and HTTP errors; SafeReportCsvWriter neutralizes spreadsheet formula cells.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "A production Salesforce URL, HTTP URL, or missing --confirm-sandbox flag", "when": "Live authentication or orchestration is attempted", "then": "Rejects the connection before transmitting credentials or data" },
+        { "given": "Error messages containing PII/tokens or DLQ exports containing =/+/-/@ triggers", "when": "DLQ persistence or CSV report export runs", "then": "Scrubs PII/tokens, neutralizes report formulas without altering Bulk API CSV uploads, and stores state locally" }
+      ],
+      "owner": "ldo11",
+      "source": "src/Etl.Core/Migration/Security/SalesforceHostGuard.cs",
+      "version": 1,
+      "depends_on": ["REQ-003", "REQ-009"],
+      "inferred": false,
+      "tags": ["security", "prod-blocker", "pii", "state-store", "m3"]
+    },
+    {
+      "id": "REQ-015",
+      "title": "Execute config-driven Bulk API 2.0 ETL with exact Guidewire 4,000-row parity, 2-pass self-FKs, and sf__Id manifests",
+      "type": "functional",
+      "description": "ConfigDrivenSyncOrchestrator and ConfigDrivenRecordMapper verify SHA-256 human approval, execute all 12 transforms and 2-pass self-references, stream chunks via CsvChunkingProcessor, record sf__Id manifests, and match Guidewire 4,000-row parity (300/300, 1192/8, 2496/4, 12 DLQ, idempotent #N/A delta).",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "Approved examples/guidewire/mapping.yaml and the 4,000-row Guidewire dataset", "when": "ConfigDrivenSyncOrchestrator executes", "then": "Achieves 300/300 Account, 1192/8 Contact, 2496/4 Opportunity, 12 zero-PII DLQ rows, 3,988 manifest entries, and idempotent #N/A delta clear" },
+        { "given": "An unapproved or tampered mapping.yaml", "when": "ConfigDrivenSyncOrchestrator or CLI run executes", "then": "Aborts immediately before reading source rows or calling Salesforce" }
+      ],
+      "owner": "ldo11",
+      "source": "src/Etl.Core/Migration/Execution/ConfigDrivenSyncOrchestrator.cs",
+      "version": 1,
+      "depends_on": ["REQ-006", "REQ-012", "REQ-014"],
+      "inferred": false,
+      "tags": ["orchestration", "parity", "transforms", "manifest", "m3"]
+    },
+    {
+      "id": "REQ-016",
+      "title": "Enforce read-only parameterized SQL extraction with parent-key sorting and reactive HTTP 401 OAuth token refresh",
+      "type": "nfr",
+      "nfr_category": "reliability",
+      "description": "Generic SQL Server and PostgreSQL readers enforce read-only connections, allowlist-quoted identifiers, parameterized predicates, and ORDER BY parentSortKey; SalesforceBulkApiClient refreshes cached OAuth tokens reactively on HTTP 401 and logs Sforce-Limit-Info.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "An expired OAuth bearer token returning HTTP 401 during Bulk API 2.0 calls", "when": "SalesforceBulkApiClient executes", "then": "Invalidates cached token, acquires a fresh token, and completes the batch" },
+        { "given": "An EntityMappingSpec with parentSortKey, filter, and watermark", "when": "Generic SQL query builder runs", "then": "Emits allowlist-quoted SELECT with parameterized WHERE and ORDER BY parentSortKey, rejecting SQL injection identifiers" }
+      ],
+      "owner": "ldo11",
+      "source": "src/Etl.Infrastructure/Salesforce/SalesforceBulkApiClient.cs",
+      "version": 1,
+      "depends_on": ["REQ-007", "REQ-009"],
+      "inferred": false,
+      "tags": ["reliability", "security", "oauth", "sql", "m3"]
     }
   ]
 }

@@ -4,7 +4,7 @@ public sealed class SalesforceOptions
 {
     public const string SectionName = "Salesforce";
 
-    public string DomainUrl { get; set; } = "https://orgfarm-723f4284e3-dev-ed.develop.my.salesforce.com";
+    public string DomainUrl { get; set; } = string.Empty;
 
     public string ApiVersion { get; set; } = "v60.0";
 
@@ -13,6 +13,8 @@ public sealed class SalesforceOptions
     public string ClientSecret { get; set; } = string.Empty;
 
     public bool UseMock { get; set; } = true;
+
+    public bool ConfirmSandbox { get; set; }
 
     /// <summary>
     /// Maximum CSV payload size per Bulk API 2.0 ingest job in bytes.

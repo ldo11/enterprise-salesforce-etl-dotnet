@@ -6,12 +6,18 @@ public sealed record BulkFailedRecord(
     string ErrorMessage,
     bool IsUnprocessed = false);
 
+public sealed record BulkSuccessfulRecord(
+    string LegacyId,
+    string SalesforceId,
+    bool Created);
+
 public sealed record BulkUpsertBatchResult(
     string SalesforceJobId,
     int InsertedCount,
     int UpdatedCount,
     IReadOnlyList<BulkFailedRecord> FailedRecords,
-    int UnprocessedCount);
+    int UnprocessedCount,
+    IReadOnlyList<BulkSuccessfulRecord>? SuccessfulRecords = null);
 
 public sealed record DeadLetterRecord(
     Guid JobRunId,

@@ -1,8 +1,10 @@
+using System.Text.Json;
 using GuidewireSalesforceEtl.Core.Abstractions;
 using GuidewireSalesforceEtl.Core.Configuration;
 using GuidewireSalesforceEtl.Core.Csv;
 using GuidewireSalesforceEtl.Core.Entities;
 using GuidewireSalesforceEtl.Core.Mapping;
+using GuidewireSalesforceEtl.Core.Migration.Security;
 using GuidewireSalesforceEtl.Core.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -197,15 +199,22 @@ public sealed class EtlSyncOrchestrator
                             string redactedPayload = !string.IsNullOrWhiteSpace(failure.LegacyId)
                                 && chunk.RedactedDiagnosticsByLegacyId.TryGetValue(failure.LegacyId, out string? diagnosticJson)
                                 ? diagnosticJson
-                                : $$"""{"entity":"{{entityName}}","legacyId":"{{failure.LegacyId}}","redacted":true}""";
+                                : JsonSerializer.Serialize(new
+                                {
+                                    entity = entityName,
+                                    legacyId = PiiRedactor.SanitizeErrorMessage(failure.LegacyId, 64),
+                                    redacted = true
+                                });
 
                             dlqRecords.Add(new DeadLetterRecord(
                                 JobRunId: jobRunId,
                                 EntityName: entityName,
                                 SalesforceJobId: batchResult.SalesforceJobId,
-                                LegacyId: string.IsNullOrWhiteSpace(failure.LegacyId) ? "<MISSING_LEGACY_ID>" : failure.LegacyId,
+                                LegacyId: string.IsNullOrWhiteSpace(failure.LegacyId)
+                                    ? "<MISSING_LEGACY_ID>"
+                                    : PiiRedactor.SanitizeErrorMessage(failure.LegacyId, 64),
                                 ErrorCode: failure.ErrorCode,
-                                ErrorMessage: failure.ErrorMessage,
+                                ErrorMessage: PiiRedactor.SanitizeErrorMessage(failure.ErrorMessage, 1000),
                                 RedactedPayloadJson: redactedPayload,
                                 CapturedAtUtc: capturedUtc));
                         }
@@ -275,7 +284,7 @@ public sealed class EtlSyncOrchestrator
                 UnprocessedCount: unprocessedCount,
                 ChunkCount: chunkCount,
                 Status: "Failed",
-                ErrorSummary: ex.Message,
+                ErrorSummary: PiiRedactor.SanitizeErrorMessage(ex.Message, 512),
                 AdvancedWatermarkUtc: null);
 
             await _stateStore.BulkInsertJobRunHistoryAsync([failedMetrics], CancellationToken.None)
