@@ -36,7 +36,7 @@ def main() -> int:
         raw_name = res.attrib.get("testName", "")
         outcome = res.attrib.get("outcome", "Passed")
         matched = None
-        for ref, tag in mapping.items():
+        for ref, tag in sorted(mapping.items(), key=lambda kv: -len(kv[0])):
             if ref in raw_name:
                 matched = tag
                 break

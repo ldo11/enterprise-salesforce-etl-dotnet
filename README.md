@@ -1,8 +1,14 @@
-# GuidewireSalesforceEtl (.NET 8 Reference Architecture)
+# Enterprise Salesforce AI-Assisted Migration & Bulk API 2.0 Toolkit (`.NET 8` — v2.0.0)
+
+**[English](README.md) | [Tiếng Việt](README.vi.md)**
 
 [![CI](https://github.com/ldo11/enterprise-salesforce-etl-dotnet/actions/workflows/ci.yml/badge.svg)](https://github.com/ldo11/enterprise-salesforce-etl-dotnet/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/ldo11/enterprise-salesforce-etl-dotnet/actions/workflows/codeql.yml/badge.svg)](https://github.com/ldo11/enterprise-salesforce-etl-dotnet/actions/workflows/codeql.yml)
 
-Production-grade **C# / .NET 8** enterprise ETL reference pipeline that extracts **Commercial P&C Insurance** distribution and policy submission data from a simulated **Guidewire PolicyCenter Operational Data Store (ODS)** on **SQL Server 2022** and synchronizes it into **Salesforce** (`Account`, `Contact`, `Opportunity`) using **Salesforce Bulk API 2.0 Upsert**.
+Production-grade **C# / .NET 8** agent-agnostic, config-first legacy-to-Salesforce migration toolkit built on **Salesforce Bulk API 2.0 Upsert**.
+
+> **Core Governance Principle — AI Proposes, Human Approves:**
+> An AI coding agent (via [`.agents/skills/salesforce-migration/SKILL.md`](.agents/skills/salesforce-migration/SKILL.md)) inspects **zero-PII, sample-free** schema inventories (`inventory.json`) to propose a declarative `mapping.yaml` with per-field confidence and rationale. **Execution is cryptographically blocked** unless a human reviewer explicitly approves the mapping (`approve-mapping`), locking `approval.specSha256`.
 
 ---
 
@@ -10,89 +16,83 @@ Production-grade **C# / .NET 8** enterprise ETL reference pipeline that extracts
 
 ```mermaid
 flowchart LR
-    subgraph GW["Guidewire PolicyCenter"]
-        PC_CORE["PolicyCenter Core<br/>(Workers' Comp, GL, Auto, Cyber)"]
+    subgraph SRC["Read-Only Legacy Sources"]
+        PG["PostgreSQL / SQL Server<br/>(Read-Only + Mandatory TLS)"]
+        DDL["Offline SQL DDL &amp;<br/>C# ORM / Config Keys"]
     end
 
-    subgraph ODS["SQL Server 2022 ODS"]
-        T_AGY["dbo.gw_pc_producercode"]
-        T_CNT["dbo.gw_pc_producer_contact"]
-        T_SUB["dbo.gw_pc_job_submission"]
-        T_WM["dbo.etl_watermarks"]
-        T_DLQ["dbo.etl_dead_letter_queue"]
-        T_HIST["dbo.etl_job_run_history"]
+    subgraph SCAN["M1: Zero-PII Deterministic Scanner"]
+        INV["inventory.json v1.0<br/>(FK Heuristics &lt;0.80, 0 Raw Rows)"]
+        DOC["db-schema-doc.md<br/>(Mermaid ER + Catalog)"]
     end
 
-    subgraph WORKER[".NET 8 Streaming ETL Worker"]
-        READER["SqlDataReader + IAsyncEnumerable&lt;T&gt;<br/>(High-Watermark + Parent Key Sort)"]
-        CHUNKER["Domain Mapper &amp; RFC 4180 CSV Chunker<br/>(UTF-8 No-BOM, Strict LF, #N/A, &lt;150 MB)"]
-        ORCH["EtlSyncOrchestrator<br/>(Account -> Contact -> Opportunity)"]
-        HTTP["SalesforceBulkApiClient + Polly<br/>(OAuth 2.0 + 429/5xx Backoff + Jitter)"]
-        MOCK["MockSalesforceBulkClient<br/>(Default CI / Zero-Secret Simulator)"]
+    subgraph GATE["M2: Declarative Mapping &amp; Human Gate"]
+        SKILL["AI Agent Skill Pack<br/>(Proposes mapping.yaml)"]
+        VAL["MappingValidator + Kahn DAG<br/>(1-Pass &amp; 2-Pass Self-FK)"]
+        SHA["MappingApprovalGate<br/>(Canonical SHA-256 Lock)"]
     end
 
-    subgraph SF["Salesforce Org (Bulk API 2.0)"]
-        SF_ACC["Account<br/>(Legacy_ID__c)"]
-        SF_CON["Contact<br/>(Account.Legacy_ID__c)"]
-        SF_OPP["Opportunity<br/>(Account.Legacy_ID__c)"]
+    subgraph EXEC["M3: Generic Bulk API 2.0 Engine"]
+        PLAN["PreLoadDataQualityChecker<br/>(DQ-01..DQ-10 + 5 MB Dev Cap)"]
+        ORCH["ConfigDrivenSyncOrchestrator<br/>(&lt;150 MB UTF-8 LF #N/A Chunks)"]
+        STATE["FileEtlStateStore<br/>(.migration-state/ + sf__Id Manifest)"]
     end
 
-    PC_CORE -->|"CDC / Staging"| T_AGY & T_CNT & T_SUB
-    T_AGY & T_CNT & T_SUB -->|"Index Seek > @LastWatermark"| READER
-    T_WM <-->|"Advance Only on Success"| ORCH
-    READER --> CHUNKER --> ORCH
-    ORCH -->|"UseMock=false"| HTTP
-    ORCH -->|"UseMock=true"| MOCK
-    HTTP -->|"5-Step Ingest Upsert"| SF_ACC & SF_CON & SF_OPP
-    HTTP & MOCK -->|"failedResults / unprocessed (SqlBulkCopy)"| T_DLQ
-    ORCH -->|"Run Telemetry (SqlBulkCopy)"| T_HIST
+    subgraph TARGET["Salesforce Target (Never Prod)"]
+        MOCK["MockSalesforceBulkClient<br/>(Default Zero-Secret CI/Local)"]
+        SBX["Allowlisted Sandbox / Dev Org<br/>(--confirm-sandbox + Polly + 401 Refresh)"]
+    end
+
+    PG & DDL -->|"scan"| INV -->|"doc"| DOC
+    INV & DOC --> SKILL -->|"validate-mapping"| VAL
+    VAL -->|"Human Review + approve-mapping"| SHA
+    SHA -->|"plan"| PLAN -->|"run"| ORCH
+    ORCH <-->|"Zero Source DB Writes"| STATE
+    ORCH -->|"--mock"| MOCK
+    ORCH -->|"--confirm-sandbox"| SBX
 ```
 
 ---
 
-## Domain Context & Salesforce Data Mapping
+## Five Non-Negotiable Safety Controls
 
-All entities map cleanly to **standard Salesforce objects** using a single custom External ID text field (`Legacy_ID__c`, Unique + External ID) per object so the entire pipeline works out-of-the-box against any **Salesforce Developer Edition** org without custom object proliferation.
-
-|Sync Order|Guidewire ODS Table|Salesforce Object|External ID (`Legacy_ID__c`)|Parent Relationship Header|Field & Domain Transformations|
-|:---:|:---|:---|:---|:---|:---|
-|**1**|`gw_pc_producercode`<br/>*(Broker Agencies)*|`Account`|`ProducerCode`<br/>*(e.g., `GW-AGY-1001`)*|*(Root Parent)*|`AgencyName` -> `Name`<br/>`AgencyStatus` / `Tier` -> `Type` (`Broker`)<br/>`StateCode` -> `BillingState`<br/>`WrittenPremiumYtd` -> `AnnualRevenue`|
-|**2**|`gw_pc_producer_contact`<br/>*(Producers / Underwriters)*|`Contact`|`ContactPublicId`<br/>*(e.g., `GW-CNT-5001`)*|`ParentProducerCode` -> `Account.Legacy_ID__c`|`FirstName` -> `FirstName` (`#N/A` on `NULL`)<br/>`LastName` -> `LastName`<br/>`Email` -> `Email` (explicit SQL `NULL` -> `#N/A`)<br/>`Phone` -> `Phone` (`#N/A` on `NULL`)|
-|**3**|`gw_pc_job_submission`<br/>*(Commercial Submissions)*|`Opportunity`|`JobNumber`<br/>*(e.g., `SUB-2026-00001`)*|`ProducerCode` -> `Account.Legacy_ID__c`|`SubmissionTitle` -> `Name`<br/>`QuotedPremiumAmt` -> `Amount`<br/>`EffectiveDate` -> `CloseDate` (`yyyy-MM-dd`)<br/>`LineOfBusiness` -> `Description`<br/>`JobStatus` -> `StageName` *(see below)*|
-
-### Guidewire `JobStatus` -> Salesforce `Opportunity.StageName`
-|Guidewire PolicyCenter `JobStatus`|Salesforce `StageName`|
-|:---|:---|
-|`Draft`, `Underwriting`|`Qualification`|
-|`Quoted`|`Proposal/Price Quote`|
-|`Bound`, `Issued`|`Closed Won`|
-|`Declined`, `Withdrawn`|`Closed Lost`|
+1. **Read-Only Source Isolation**: Introspectors and generic SQL extractors enforce `ApplicationIntent=ReadOnly` + `Encrypt=Mandatory` (SQL Server) and `default_transaction_read_only=on` (PostgreSQL). ETL watermarks, DLQ rows, run history, and `sf__Id` manifests live in a separate local atomic `FileEtlStateStore` (`.migration-state/<migrationId>/`) — **zero writes to any customer source database**.
+2. **Cryptographic Human-Approval Gate**: `run` verifies `approval.status == "approved"`, non-empty `approval.approvedBy`, and constant-time equality of `approval.specSha256` before reading a single row. Any post-approval edit to `mapping.yaml` invalidates the hash and blocks execution.
+3. **Hard Production-Salesforce Blocker**: `SalesforceHostGuard` rejects production Salesforce domains (`login.salesforce.com`, `*.my.salesforce.com` without an allowed suffix) and plaintext HTTP on both `DomainUrl` and OAuth `instance_url`, requiring `--confirm-sandbox` plus `*.sandbox.my.salesforce.com`, `*.develop.my.salesforce.com`, or `*.scratch.my.salesforce.com`.
+4. **Zero-PII Sample-Free Scanning & Error Scrubbing**: `scan` collects catalog metadata and optional SQL aggregates (`COUNT(*)`, `COUNT(col)`, `COUNT(DISTINCT col)`, `MIN/MAX(LEN)`) only — zero raw rows, zero `.env` or `appsettings.json` values. `PiiRedactor` scrubs emails, phones, SSNs, bearer tokens, and password pairs from DLQ `ErrorMessage` and HTTP `ErrorSummary`, while `SafeReportCsvWriter` neutralizes spreadsheet formula injection (`=`, `+`, `-`, `@`, `\t`, `\r`) on human CSV exports without altering Bulk API 2.0 uploads.
+5. **Upsert-Only & SQL Identifier Allowlisting**: `target.operation` permits `upsert` only (`delete`/`hardDelete` rejected). Every SQL identifier is reconstructed from `StrictIdentifierValidator`'s constant alphanumeric/underscore allowlist and all filter/watermark values use typed `DbParameter` bindings.
 
 ---
 
-## Key Engineering Decisions & Trade-Offs
+## Included Reference Applications (Two Distinct Legacy Domains)
 
-1. **Eliminating Salesforce `UNABLE_TO_LOCK_ROW` Contention via SQL Covering Indexes:**
-   When Salesforce Bulk API 2.0 processes child batches (`Contact`, `Opportunity`) in parallel on the server, child rows referencing the same parent `Account` lock that parent record. If rows for `GW-AGY-1001` are scattered across parallel batches, Salesforce throws `UNABLE_TO_LOCK_ROW`. Both `SqlGuidewireOdsReader` and the covering indexes in [01_init_guidewire_ods.sql](sql/01_init_guidewire_ods.sql) sort child deltas by `ParentProducerCode` / `ProducerCode` so siblings co-locate in the same chunk.
-2. **Flat `O(1)` Extraction Memory via `SqlDataReader` + `IAsyncEnumerable<T>`:**
-   Source tables are never buffered into a `List<T>` or `DataTable`. Rows stream directly from `SqlDataReader` (`CommandBehavior.SequentialAccess`) through `CsvChunkingProcessor`, which flushes UTF-8 BOM-free CSV chunks strictly under Salesforce's 150 MB payload limit (default 100 MiB).
-3. **Strict Bulk API 2.0 CSV Protocol (`LF` + `#N/A` + External ID Headers):**
-   - Emits `0x0A` (`\n`) line endings regardless of whether the worker runs on Windows or Linux.
-   - Maps SQL `NULL` values to `#N/A` so updates clear stale values in Salesforce rather than being silently ignored.
-   - Resolves parent `Account` relationships server-side via `Account.Legacy_ID__c` headers—eliminating pre-sync SOQL ID lookup round-trips.
-4. **Partial-Failure Isolation (`SqlBulkCopy` DLQ) vs. Atomic Watermark Advancement:**
-   Row-level validation errors returned in `failedResults` or `unprocessedRecords` (such as the **12 intentionally malformed rows** created by `--seed`) are isolated into `dbo.etl_dead_letter_queue` via `SqlBulkCopy` with PII redacted, allowing the `3,988` valid records to commit. High-watermarks in `dbo.etl_watermarks` advance **only** after the entire `Account -> Contact -> Opportunity` orchestration completes without fatal transport/job errors.
-5. **Dual-Mode Execution (`Mock` Default vs. `Live` Org):**
-   `MockSalesforceBulkClient` (`Salesforce:UseMock = true`) validates binary `LF` invariants, headers, External ID foreign keys, `#N/A` field clearing, and `sf__Created` upsert idempotency in-memory—allowing CI pipelines and local evaluations to run 100% green with zero external credentials.
+| Capability | App 1: Guidewire PolicyCenter Commercial P&C ODS | App 2: Acme Legacy SaaS Billing CRM |
+|---|---|---|
+| **Source Dialect** | SQL Server 2022 (`sql/01_init_guidewire_ods.sql`) | PostgreSQL 16 (`examples/acme-billing-crm/schema.sql`) |
+| **Config Path** | [`examples/guidewire/mapping.yaml`](examples/guidewire/mapping.yaml) | [`examples/acme-billing-crm/mapping.yaml`](examples/acme-billing-crm/mapping.yaml) |
+| **Domain C# Mapper Code** | Legacy baseline preserved + 100% config-driven parity | **Zero Acme C# entity or mapper classes** (`100%` config-only) |
+| **Target Objects** | `Account`, `Contact`, `Opportunity` | `Account` (**2-pass self-FK** `Parent.Legacy_ID__c`), `Contact`, `Opportunity`, `Case` |
+| **Verified Dataset** | `4,000` rows (`300` Account, `1,192` Contact, `2,496` Opportunity, `12` DLQ, `3,988` manifest IDs) | `46` rows (`1` soft-deleted filtered out -> `38` created across 4 objects, `7` Pass-2 hierarchy updates, `8` DLQ, `45` manifest IDs) |
 
 ---
 
-## Solution Structure
+## CLI Reference (`src/Etl.Worker`)
 
-- [src/Etl.Core](src/Etl.Core): Domain entities, Salesforce DTOs, `GuidewireToSalesforceMapper`, BOM-free `Rfc4180CsvStreamWriter` / `Rfc4180CsvReader`, `< 150 MB` `CsvChunkingProcessor`, and `EtlSyncOrchestrator`.
-- [src/Etl.Infrastructure](src/Etl.Infrastructure): `SqlGuidewireOdsReader`, `SqlEtlStateStore` (`SqlBulkCopy`), `SqlGuidewireOdsSeeder`, `SalesforceAuthClient` (OAuth 2.0 Client Credentials), `SalesforceBulkApiClient` (Polly backoff + jitter), and `MockSalesforceBulkClient`.
-- [src/Etl.Worker](src/Etl.Worker): `.NET 8` CLI Worker host supporting `--seed`, `--run-sync`, and `--in-memory-ods`.
-- [tests/Etl.Tests](tests/Etl.Tests): xUnit test suite covering domain status transitions, binary CSV `LF`/`#N/A` invariants, chunk splitting, Polly HTTP `429`/`503` retries, and 4,000-row end-to-end reconciliation.
+```text
+dotnet run --project src/Etl.Worker -- <subcommand> [options]
+
+Subcommands:
+  scan              Scan C# ORM/config keys, SQL DDL files, and/or read-only SQL Server/PostgreSQL into inventory.json
+  doc               Render deterministic Markdown DB documentation (with Mermaid ER diagram) from inventory.json
+  validate-mapping  Validate mapping.yaml against inventory.json, verify Kahn DAG/2-pass order, emit metadata plan
+  approve-mapping   Stamp canonical SHA-256 human approval metadata onto mapping.yaml after review
+  plan              Run DQ-01..DQ-10 pre-load checks and Bulk API 2.0 / 5 MB Developer Edition storage estimation
+  run               Execute config-driven Bulk API 2.0 Upsert (--mock default, or --confirm-sandbox)
+  reconcile         Render zero-PII Markdown reconciliation report and optional formula-safe DLQ CSV
+
+Legacy Guidewire Demo Flags (100% backward-compatible):
+  --in-memory-ods --seed --run-sync
+```
 
 ---
 
@@ -100,73 +100,83 @@ All entities map cleanly to **standard Salesforce objects** using a single custo
 
 ### Prerequisites
 - [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (`8.0.x`)
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) *(for SQL Server 2022 ODS; optional when using `--in-memory-ods`)*
+- Python `3.10+` *(for `Quality-app-skill` validation & traceability matrix)*
+- Docker *(optional — only needed if running a local SQL Server/PostgreSQL container instead of offline DDL/JSON fixtures)*
 
-### Option A: Instant Zero-Docker Demo (In-Memory ODS + Mock Salesforce)
-Run the full 4,000-record seed + parent-to-child Bulk API 2.0 sync immediately on any machine:
-
+### 1. Build & Run Full Test Suite (Zero External Secrets)
 ```bash
 dotnet build GuidewireSalesforceEtl.sln -c Release
 dotnet test GuidewireSalesforceEtl.sln -c Release
-dotnet run --project src/Etl.Worker -c Release -- --in-memory-ods --seed --run-sync
 ```
 
-### Option B: Full Local Stack (SQL Server 2022 Docker + Mock Salesforce)
-1. **Start SQL Server 2022 ODS:**
+### 2. Run Reference App 2 — Acme Legacy SaaS Billing CRM (PostgreSQL, Config-Only, 4 Objects)
+Execute the committed 6-step runner script (`scan` -> `doc` -> `validate-mapping` -> `plan` -> `run --mock` -> `reconcile`):
+
+```bash
+./examples/acme-billing-crm/run-migration.sh
+```
+Outputs land in `migration-work/acme-billing-crm/` and `.migration-state/acme-billing-crm/`:
+- `Account` Pass 1: `8` extracted / `8` inserted / `0` DLQ *(1 soft-deleted org excluded by filter)*
+- `Account:Pass2` (Self-FK `Parent.Legacy_ID__c`): `8` extracted / `7` updated / `1` DLQ *(orphan parent `ACME-ORG-9999`)*
+- `Contact`: `12` extracted / `9` inserted / `3` DLQ *(case-insensitive duplicate key, missing `LastName`, invalid `Email`)*
+- `Opportunity`: `15` extracted / `13` inserted / `2` DLQ *(orphan org, negative MRR)*
+- `Case`: `10` extracted / `8` inserted / `2` DLQ *(unmapped legacy status quarantine, orphan contact)*
+
+### 3. Run Reference App 1 — Guidewire PolicyCenter Commercial P&C ODS (4,000 Rows)
+Run via the generic config-driven engine using [`examples/guidewire/mapping.yaml`](examples/guidewire/mapping.yaml):
+
+```bash
+mkdir -p migration-work/guidewire
+dotnet run --project src/Etl.Worker -- scan --source-dir . --ddl sql/01_init_guidewire_ods.sql --out migration-work/guidewire/inventory.json
+dotnet run --project src/Etl.Worker -- validate-mapping --inventory migration-work/guidewire/inventory.json --mapping examples/guidewire/mapping.yaml --require-approved
+dotnet run --project src/Etl.Worker -- plan --inventory migration-work/guidewire/inventory.json --mapping examples/guidewire/mapping.yaml --in-memory-guidewire --out migration-work/guidewire/dq-report.json
+dotnet run --project src/Etl.Worker -- run --mapping examples/guidewire/mapping.yaml --mock --in-memory-guidewire
+dotnet run --project src/Etl.Worker -- reconcile --run-dir .migration-state/guidewire-pc-ods --out migration-work/guidewire/reconciliation-report.md
+```
+Expected reconciliation parity (`4,000` rows): `300/300` `Account`, `1,192/8` `Contact`, `2,496/4` `Opportunity`, `12` zero-PII DLQ rows, `3,988` `sf__Id` manifest entries.
+
+### 4. Optional Live Salesforce Sandbox / Developer Edition Canary Run
+1. Provision required `Legacy_ID__c` (`Text(80)`, `External ID`, `Unique Case-Insensitive`) and picklist values listed in the generated `salesforce-metadata-plan.md` inside your **Sandbox**, **Developer Edition**, or **Scratch** org (**never Production**).
+2. Store Connected App OAuth 2.0 Client Credentials via `dotnet user-secrets` (never commit secrets):
    ```bash
-   docker compose up -d
-   ```
-   Wait ~15 seconds for `docker ps` to report `(healthy)` on `guidewire-ods-sql2022`.
-
-2. **Seed 4,000 Guidewire Commercial P&C Rows (300 Agencies, 1,200 Producers, 2,500 Submissions + 12 DLQ Test Rows):**
-   ```bash
-   dotnet run --project src/Etl.Worker -- --seed
-   ```
-   *Note: `--seed` automatically creates `GuidewireOds`, all staging/audit tables, and covering indexes if not yet initialized, or you can run `sql/01_init_guidewire_ods.sql` directly.*
-
-3. **Execute Parent-to-Child Synchronization & Print Reconciliation Table:**
-   ```bash
-   dotnet run --project src/Etl.Worker -- --run-sync
-   ```
-   Expected reconciliation output:
-   - `Account`: `300` Extracted | `300` Inserted | `0` Failed -> DLQ
-   - `Contact`: `1,200` Extracted | `1,192` Inserted | `8` Failed -> DLQ *(4 missing `LastName`, 4 malformed `Email`)*
-   - `Opportunity`: `2,500` Extracted | `2,496` Inserted | `4` Failed -> DLQ *(2 unknown `GW-AGY-9999`, 2 missing `Name`)*
-
-### Option C: Live Salesforce Developer Edition Org Mode
-1. **Configure Custom External ID Field in Salesforce Setup -> Object Manager:**
-   On **`Account`**, **`Contact`**, and **`Opportunity`**, create a custom field:
-   - **Data Type:** `Text(64)`
-   - **Field Label:** `Legacy ID` / **Field Name:** `Legacy_ID` (`Legacy_ID__c`)
-   - Check **External ID** and **Unique (Treat "ABC" and "abc" as duplicate values)**.
-
-2. **Configure Connected App / External Client App (OAuth 2.0 Client Credentials Flow):**
-   Enable **Client Credentials Flow** in your Salesforce Developer Edition org (`https://orgfarm-723f4284e3-dev-ed.develop.my.salesforce.com` or your custom My Domain URL) and assign an integration user with API & Bulk API 2.0 permissions.
-
-3. **Store Secrets Securely via `dotnet user-secrets` (Never Commit Secrets):**
-   ```bash
-   dotnet user-secrets --project src/Etl.Worker set "Salesforce:DomainUrl" "https://orgfarm-723f4284e3-dev-ed.develop.my.salesforce.com"
+   dotnet user-secrets --project src/Etl.Worker set "Salesforce:DomainUrl" "https://<your-sandbox>.sandbox.my.salesforce.com"
    dotnet user-secrets --project src/Etl.Worker set "Salesforce:ClientId" "<YOUR_CONSUMER_KEY>"
    dotnet user-secrets --project src/Etl.Worker set "Salesforce:ClientSecret" "<YOUR_CONSUMER_SECRET>"
-   dotnet user-secrets --project src/Etl.Worker set "Salesforce:UseMock" "false"
    ```
-
-4. **Run Live Synchronization:**
+3. Run a small 100-row canary first (`--limit 100` — especially important on Developer Edition orgs capped at **5 MB** data storage / ~2,500 records):
    ```bash
-   dotnet run --project src/Etl.Worker -- --seed --run-sync
+   export READONLY_SOURCE_CONN="<your-readonly-db-connection-string>"
+   dotnet run --project src/Etl.Worker -- run \
+     --mapping migration-work/mapping.yaml \
+     --connection-env READONLY_SOURCE_CONN \
+     --confirm-sandbox \
+     --limit 100
    ```
 
 ---
 
-## Quality & Traceability (`Quality-app-skill`)
+## Honest Limitations & v1 Scope Boundaries
 
-This repository applies [`Quality-app-skill`](https://github.com/ldo11/Quality-app-skill) under [`quality/`](quality/):
+- **AI Proposes, Human Approves (Not Unattended Autonomous Migration)**: Schema semantics, unit conversions, status lifecycles, and regulatory PII classifications require domain judgment. The toolkit intentionally blocks execution until a human reviews `mapping.yaml` and runs `approve-mapping`.
+- **Supported Source Databases in v1**: Live read-only introspection and extraction support **SQL Server** and **PostgreSQL**, plus offline **DDL-file-only** and **JSON-fixture** modes. MySQL and Oracle require implementing `ISchemaIntrospector` and `IGenericSourceReader`.
+- **No Embedded LLM API / Zero Token Spend in Runtime**: The `.NET 8` CLI embeds no OpenAI/Anthropic/Gemini SDKs or API keys. Any coding agent follows [`.agents/skills/salesforce-migration/SKILL.md`](.agents/skills/salesforce-migration/SKILL.md); an optional external `IMappingProposalProvider` pre-processor can wrap `inventory.json` if desired.
+- **Upsert-Only (`v1`)**: Bulk `delete` and `hardDelete` are blocked by design. Legacy soft-deletes are handled via declarative `filter` rules (`is_deleted = false`) or status field mappings.
+- **Manual Custom Metadata Provisioning**: Custom External ID fields (`Legacy_ID__c`), custom fields (`*__c`), and picklist values are documented in `salesforce-metadata-plan.md` for controlled deployment via SFDX / Change Sets rather than mutated automatically via Metadata API at runtime.
+- **Complex Multi-Table Cycles & Polymorphic Lookups**: Self-referencing hierarchies (e.g., `Account.ParentId`) execute automatically in 2 passes, whereas multi-table circular dependencies (`A -> B -> A`) fail validation and require an explicit human cycle-break split.
+- **CI Runs Mock Mode Only**: GitHub Actions CI verifies all 42 test cases (`49` xUnit executions) deterministically against `MockSalesforceBulkClient` with zero external secrets; live org Flows, Triggers, Validation Rules, and Duplicate Rules must be validated via a `--confirm-sandbox --limit 100` canary in a real Sandbox.
+- **Third-Party Schema IP & Licensing (`R-17`)**: Keep proprietary vendor/ERP scan outputs inside the gitignored `migration-work/` folder and verify licensing/ToS before sharing schema metadata with external AI services.
 
-- **Requirements**: [`quality/requirements.json`](quality/requirements.json) (7 inferred functional/NFR requirements).
-- **Test Cases**: [`quality/test-cases.json`](quality/test-cases.json) (13 xUnit tests mapped 1:1 with zero orphans).
-- **Design Review (Read-Only)**: [`quality/design-review-report.md`](quality/design-review-report.md).
-- **Traceability Matrix**: [`quality/traceability-matrix.html`](quality/traceability-matrix.html) (regenerated in CI from live `dotnet test` TRX results converted to tagged JUnit XML via `quality/trx_to_junit.py`).
-- **Quality Gates**: [`quality/quality-gates.json`](quality/quality-gates.json) enforced on every PR and push to `main`.
+---
+
+## Quality, Security & Fulfillment Evidence
+
+- **Pre-Implementation Audit & Plan**: [`docs/audit/pre-implementation-audit.md`](docs/audit/pre-implementation-audit.md)
+- **Final Fulfillment Report (M0–M5)**: [`docs/audit/fulfillment-report.md`](docs/audit/fulfillment-report.md)
+- **Requirements (`REQ-001`..`REQ-018`)**: [`quality/requirements.json`](quality/requirements.json) (`100.0%` coverage, `0` orphans)
+- **Test Cases (`TC-001`..`TC-042`)**: [`quality/test-cases.json`](quality/test-cases.json) (`42` mapped cases / `49` xUnit executions)
+- **Security Findings & Report**: [`quality/security-findings.json`](quality/security-findings.json) & [`quality/security-report.md`](quality/security-report.md) (`0` open findings, CodeQL `0` alerts)
+- **Design Review**: [`quality/design-review-report.md`](quality/design-review-report.md)
+- **Standalone HTML Traceability Matrix**: [`quality/traceability-matrix.html`](quality/traceability-matrix.html)
 
 ## License
 
