@@ -179,6 +179,43 @@
       "depends_on": ["REQ-008"],
       "inferred": false,
       "tags": ["documentation", "mermaid", "m1"]
+    },
+    {
+      "id": "REQ-011",
+      "title": "Validate declarative mapping.yaml specs, topological load order, 2-pass self-FKs, and Salesforce metadata plans",
+      "type": "functional",
+      "description": "MappingValidator, DependencyGraphSorter, SalesforceMetadataPlanGenerator, and the salesforce-migration skill pack enforce inventory column allowlists, upsert-only safety, Kahn DAG ordering, 2-pass self-references, cycle rejection, and Guidewire field/header parity.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "A valid mapping.yaml such as examples/guidewire/mapping.yaml or a self-referencing Account mapping", "when": "validate-mapping runs against inventory.json", "then": "Produces deterministic Kahn topological execution steps (including 2-pass self-FK split) and generates salesforce-metadata-plan.md" },
+        { "given": "A mapping.yaml containing SQL injection identifiers, destructive operations, missing columns, unallowed custom objects, or multi-entity cycles", "when": "MappingValidator or DependencyGraphSorter runs", "then": "Rejects the mapping with explicit validation errors" }
+      ],
+      "owner": "ldo11",
+      "source": "src/Etl.Core/Migration/Mapping/MappingValidator.cs",
+      "version": 1,
+      "depends_on": ["REQ-008"],
+      "inferred": false,
+      "tags": ["mapping", "validator", "dag", "skill-pack", "m2"]
+    },
+    {
+      "id": "REQ-012",
+      "title": "Enforce cryptographic SHA-256 human-approval gate on mapping.yaml",
+      "type": "nfr",
+      "nfr_category": "security",
+      "description": "MappingApprovalGate computes a canonical UTF-8 SHA-256 digest of mapping.yaml (excluding the approval block) via approve-mapping and rejects unapproved, blank-approver, or post-approval tampered mapping files.",
+      "status": "implemented",
+      "priority": "Must",
+      "acceptance_criteria": [
+        { "given": "A reviewed mapping.yaml stamped via approve-mapping", "when": "MappingApprovalGate.VerifyApprovalOrThrow runs", "then": "Succeeds when status is approved, approvedBy is populated, and specSha256 matches the canonical digest" },
+        { "given": "A draft mapping.yaml or an approved mapping.yaml edited after approval", "when": "MappingApprovalGate.VerifyApprovalOrThrow runs", "then": "Throws an explicit SHA-256 integrity or approval gate failure" }
+      ],
+      "owner": "ldo11",
+      "source": "src/Etl.Core/Migration/Mapping/MappingApprovalGate.cs",
+      "version": 1,
+      "depends_on": ["REQ-011"],
+      "inferred": false,
+      "tags": ["security", "governance", "approval-gate", "m2"]
     }
   ]
 }

@@ -4,7 +4,9 @@ public enum CliSubcommand
 {
     LegacyGuidewire = 0,
     Scan = 1,
-    Doc = 2
+    Doc = 2,
+    ValidateMapping = 3,
+    ApproveMapping = 4
 }
 
 public sealed record ScanCliOptions(
@@ -20,6 +22,16 @@ public sealed record DocCliOptions(
     string InventoryPath,
     string OutputPath);
 
+public sealed record ValidateMappingCliOptions(
+    string InventoryPath,
+    string MappingPath,
+    string? MetadataPlanOutputPath,
+    bool RequireApproved);
+
+public sealed record ApproveMappingCliOptions(
+    string MappingPath,
+    string Approver);
+
 public sealed record CommandLineOptions(
     CliSubcommand Subcommand,
     bool Seed,
@@ -27,7 +39,9 @@ public sealed record CommandLineOptions(
     bool UseInMemoryOds,
     bool ShowHelp,
     ScanCliOptions? ScanOptions = null,
-    DocCliOptions? DocOptions = null)
+    DocCliOptions? DocOptions = null,
+    ValidateMappingCliOptions? ValidateMappingOptions = null,
+    ApproveMappingCliOptions? ApproveMappingOptions = null)
 {
     public static CommandLineOptions Parse(string[] args)
     {
@@ -44,17 +58,14 @@ public sealed record CommandLineOptions(
         }
 
         string first = args[0].Trim();
-        if (first.Equals("scan", StringComparison.OrdinalIgnoreCase))
+        return first.ToLowerInvariant() switch
         {
-            return ParseScanSubcommand(args[1..]);
-        }
-
-        if (first.Equals("doc", StringComparison.OrdinalIgnoreCase))
-        {
-            return ParseDocSubcommand(args[1..]);
-        }
-
-        return ParseLegacyFlags(args);
+            "scan" => ParseScanSubcommand(args[1..]),
+            "doc" => ParseDocSubcommand(args[1..]),
+            "validate-mapping" => ParseValidateMappingSubcommand(args[1..]),
+            "approve-mapping" => ParseApproveMappingSubcommand(args[1..]),
+            _ => ParseLegacyFlags(args)
+        };
     }
 
     private static CommandLineOptions ParseLegacyFlags(string[] args)
@@ -218,6 +229,102 @@ public sealed record CommandLineOptions(
             DocOptions: new DocCliOptions(inventoryPath, outPath));
     }
 
+    private static CommandLineOptions ParseValidateMappingSubcommand(string[] args)
+    {
+        string? inventoryPath = null;
+        string? mappingPath = null;
+        string? outMetadataPlan = null;
+        bool requireApproved = false;
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            string flag = args[i].Trim();
+            switch (flag.ToLowerInvariant())
+            {
+                case "--help" or "-h" or "-?":
+                    return HelpResult(CliSubcommand.ValidateMapping);
+                case "--inventory":
+                    inventoryPath = ReadNextValue(args, ref i, flag);
+                    break;
+                case "--mapping":
+                    mappingPath = ReadNextValue(args, ref i, flag);
+                    break;
+                case "--out-metadata-plan":
+                    outMetadataPlan = ReadNextValue(args, ref i, flag);
+                    break;
+                case "--require-approved":
+                    requireApproved = true;
+                    break;
+                default:
+                    throw new ArgumentException($"Unknown option '{flag}' for 'validate-mapping' subcommand.");
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(inventoryPath))
+        {
+            throw new ArgumentException("Subcommand 'validate-mapping' requires '--inventory <inventory.json>'.");
+        }
+
+        if (string.IsNullOrWhiteSpace(mappingPath))
+        {
+            throw new ArgumentException("Subcommand 'validate-mapping' requires '--mapping <mapping.yaml>'.");
+        }
+
+        return new CommandLineOptions(
+            CliSubcommand.ValidateMapping,
+            Seed: false,
+            RunSync: false,
+            UseInMemoryOds: false,
+            ShowHelp: false,
+            ValidateMappingOptions: new ValidateMappingCliOptions(
+                inventoryPath,
+                mappingPath,
+                outMetadataPlan,
+                requireApproved));
+    }
+
+    private static CommandLineOptions ParseApproveMappingSubcommand(string[] args)
+    {
+        string? mappingPath = null;
+        string? approver = null;
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            string flag = args[i].Trim();
+            switch (flag.ToLowerInvariant())
+            {
+                case "--help" or "-h" or "-?":
+                    return HelpResult(CliSubcommand.ApproveMapping);
+                case "--mapping":
+                    mappingPath = ReadNextValue(args, ref i, flag);
+                    break;
+                case "--approver":
+                    approver = ReadNextValue(args, ref i, flag);
+                    break;
+                default:
+                    throw new ArgumentException($"Unknown option '{flag}' for 'approve-mapping' subcommand.");
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(mappingPath))
+        {
+            throw new ArgumentException("Subcommand 'approve-mapping' requires '--mapping <mapping.yaml>'.");
+        }
+
+        if (string.IsNullOrWhiteSpace(approver))
+        {
+            throw new ArgumentException("Subcommand 'approve-mapping' requires '--approver \"<name>\"'.");
+        }
+
+        return new CommandLineOptions(
+            CliSubcommand.ApproveMapping,
+            Seed: false,
+            RunSync: false,
+            UseInMemoryOds: false,
+            ShowHelp: false,
+            ApproveMappingOptions: new ApproveMappingCliOptions(mappingPath, approver));
+    }
+
     private static CommandLineOptions HelpResult(CliSubcommand subcommand) =>
         new(
             subcommand,
@@ -260,6 +367,17 @@ public sealed record CommandLineOptions(
                             from a previously generated inventory.json artifact.
                               --inventory <inventory.json>     Input SchemaInventory JSON file
                               --out <db-schema-doc.md>         Output Markdown documentation file
+
+          validate-mapping  Validate mapping.yaml against inventory.json, verify Kahn topological load order
+                            (and 2-pass self-references), and optionally emit salesforce-metadata-plan.md.
+                              --inventory <inventory.json>     Input SchemaInventory JSON file
+                              --mapping <mapping.yaml>         Input MigrationMappingSpec YAML file
+                              --out-metadata-plan <plan.md>    Optional output Salesforce metadata checklist
+                              --require-approved               Fail if approval gate SHA-256 is not approved
+
+          approve-mapping   Stamp canonical SHA-256 human approval metadata onto mapping.yaml after review.
+                              --mapping <mapping.yaml>         Target MigrationMappingSpec YAML file
+                              --approver "<name>"              Human approver name or handle
 
         Legacy Guidewire Demo Options:
           --seed            Generate simulated Guidewire PolicyCenter ODS data in SQL Server
